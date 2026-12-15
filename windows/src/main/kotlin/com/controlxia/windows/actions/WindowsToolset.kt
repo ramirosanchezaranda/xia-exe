@@ -21,6 +21,8 @@ class WindowsToolset(
     val timers: TimerService,
     mouseSpeed: () -> MouseSpeed = { MouseSpeed.FAST },
     coordinateMode: () -> CoordinateMode = { CoordinateMode.PIXELS },
+    /** Punto físico justo antes de que el agente toque algo (para el aviso de primera vez y la pizarra). */
+    onAct: (x: Int, y: Int) -> Unit = { _, _ -> },
 ) {
 
     /** Sin demora automática: el mouse animado necesita pasos cortos. */
@@ -39,7 +41,7 @@ class WindowsToolset(
         elements = { control.read().elements },
         dpiScale = { primaryScale() },
     )
-    val computer = ComputerTool(shooter, input, animator, coordinateMode)
+    val computer = ComputerTool(shooter, input, animator, coordinateMode, onAct = onAct)
     private val typing = InputTools(input)
 
     val all: List<Tool> by lazy { groups(vision = true).flatMap { it.tools } }

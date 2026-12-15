@@ -49,11 +49,13 @@ import com.controlxia.windows.voice.LocalWhisper
 import com.controlxia.windows.voice.Transcriber
 import com.controlxia.windows.voice.WhisperModels
 import com.controlxia.windows.voice.isClosingPhrase
+import com.controlxia.windows.voice.isStopPhrase
 import com.controlxia.windows.voice.isWhisperHallucination
 import com.controlxia.windows.voice.parseYesNo
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
@@ -110,6 +112,8 @@ data class AssistantUi(
     /** Elementos numerados que se muestran sobre la ventana activa ("mostrá los números"). */
     val numbers: List<ScreenElement> = emptyList(),
     val overlayVisible: Boolean = false,
+    /** Hay un pedido en marcha: lo que se diga o escriba se le suma o lo frena. */
+    val taskRunning: Boolean = false,
 )
 
 /** Avisos para mostrar como notificación de Windows. */
@@ -138,6 +142,7 @@ class AssistantController(
         shell, scope, timers,
         mouseSpeed = { settings.current.mouseSpeed },
         coordinateMode = { screenCoordinateMode() },
+        onAct = { _, _ -> onAgentActs() },
     )
     val mcp = McpManager(settings, secrets, scope) { toolset.apps.apps().map { it.name } }
     private var numbersJob: Job? = null
@@ -167,6 +172,13 @@ class AssistantController(
 
     private var sessionJob: Job? = null
     private var hideJob: Job? = null
+
+    /**
+     * Los pedidos corren en su propio job, separado de la sesión de voz: se les puede
+     * hablar o escribir mientras trabajan sin cancelarlos.
+     */
+    private val taskJobs = java.util.concurrent.ConcurrentHashMap.newKeySet<Job>()
+    val taskRunning: Boolean get() = taskJobs.any { it.isActive }
     @Volatile private var conversationId: String? = null
     @Volatile private var pendingConfirmation: CompletableDeferred<Boolean>? = null
 
@@ -188,6 +200,7 @@ class AssistantController(
         confirmer = confirmer,
         systemPrompt = { systemPrompt(settings.current) },
         toolGroups = { toolGroups() },
+        screenConfigs = { llm.screenChain() },
         beforeTool = { tool, call ->
             if (tool.categoryFor(call.arguments) in UI_CATEGORIES) waitForUserToStop() else null
         },
@@ -306,13 +319,31 @@ class AssistantController(
      * programa conectado por MCP y el de integraciones.
      */
     /** Gemini da coordenadas de 0 a 999 (como su computer use); el resto, píxeles de la captura. */
-    private fun screenCoordinateMode(): CoordinateMode =
-        if (llm.activeChain().firstOrNull()?.type == LlmProviderType.GEMINI) CoordinateMode.NORMALIZED_1000 else CoordinateMode.PIXELS
+    private fun screenCoordinateMode(): CoordinateMode {
+        // Para la pantalla manda el modelo elegido para eso, si hay.
+        val type = (llm.screenChain().firstOrNull() ?: llm.activeChain().firstOrNull())?.type
+        return if (type == LlmProviderType.GEMINI) CoordinateMode.NORMALIZED_1000 else CoordinateMode.PIXELS
+    }
+
+    /** ¿Hay algún modelo que vea imágenes: el principal o el elegido para la pantalla? */
+    private fun hasVision(): Boolean {
+        val primary = llm.activeChain().firstOrNull()
+        return (primary != null && ModelCapabilities.supportsVision(primary.type, primary.model)) ||
+            llm.screenChain().any { ModelCapabilities.supportsVision(it.type, it.model) }
+    }
+
+    /** La primera vez que el agente toca el mouse o el teclado, se le explica al usuario. */
+    private fun onAgentActs() {
+        if (settings.current.agentIntroShown) return
+        settings.update { it.copy(agentIntroShown = true) }
+        val message = "Voy a usar el mouse y el teclado; lo delicado te lo pregunto. Podés cambiarlo en Permisos."
+        _notices.tryEmit(Notice(settings.current.agentName, message))
+        scope.launch { say(message) }
+    }
 
     private fun toolGroups(): List<ToolGroup> {
-        val primary = llm.activeChain().firstOrNull()
         // Sin visión, el modelo no puede ver capturas: ni se le ofrecen ni el mouse por coordenadas.
-        val vision = primary != null && ModelCapabilities.supportsVision(primary.type, primary.model)
+        val vision = hasVision()
         val integrations = ToolGroup(
             "integraciones", "instalar o desconectar integraciones con programas (MCP)",
             listOf("integracion", "integraciones", "mcp", "instala", "conecta", "desconecta", "plugin", "complemento", "extension"),
@@ -432,6 +463,11 @@ class AssistantController(
         tts.stop()
         sessionJob?.cancel()
         hideJob?.cancel()
+        if (taskRunning) {
+            // Con una tarea en marcha no se cancela: se escucha una frase y se le suma o la frena.
+            sessionJob = scope.launch { listenWhileBusy() }
+            return
+        }
         startConversationIfNeeded()
         if (!canListen()) {
             _ui.update {
@@ -450,8 +486,12 @@ class AssistantController(
     fun submitText(text: String) {
         if (text.isBlank()) return
         tts.stop()
-        sessionJob?.cancel()
         hideJob?.cancel()
+        if (taskRunning) {
+            scope.launch { routeWhileBusy(text.trim()) }
+            return
+        }
+        sessionJob?.cancel()
         startConversationIfNeeded()
         sessionJob = scope.launch {
             handleCommand(text.trim())
@@ -472,7 +512,66 @@ class AssistantController(
         pendingConfirmation?.complete(false)
         tts.stop()
         sessionJob?.cancel()
+        cancelTasks()
         _ui.update { it.copy(overlayVisible = false, phase = idlePhase(), status = "", confirmQuestion = null, transcript = "") }
+    }
+
+    private fun cancelTasks() {
+        taskJobs.toList().forEach { it.cancel() }
+    }
+
+    /** Escucha una frase mientras hay una tarea en marcha y se la manda. */
+    private suspend fun listenWhileBusy() {
+        try {
+            if (!canListen()) {
+                _ui.update { it.copy(overlayVisible = true, status = "Escribí lo que querés agregar") }
+                return
+            }
+            _ui.update { it.copy(phase = Phase.LISTENING, overlayVisible = true, transcript = "", status = "Te escucho…") }
+            Chime.listening()
+            delay(200) // que el sonido no entre en la transcripción
+            val heard = listenOnce(FIRST_LISTEN_TIMEOUT_MS) { partial -> _ui.update { it.copy(transcript = partial) } }
+            val text = if (heard.text.isBlank()) "" else refine(heard)
+            if (text.isBlank()) {
+                _ui.update { it.copy(transcript = "", phase = if (taskRunning) Phase.THINKING else idlePhase(), status = "No te escuché") }
+                return
+            }
+            _ui.update { it.copy(transcript = "", phase = if (taskRunning) Phase.THINKING else it.phase) }
+            routeWhileBusy(text)
+            // Cuando la tarea termina, la conversación sigue como siempre.
+            taskJobs.toList().forEach { it.join() }
+            if (settings.current.conversationMode && canListen() && _ui.value.overlayVisible) voiceSession(first = false)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.e("Sesión de voz", e)
+            _ui.update { it.copy(phase = idlePhase(), status = "Error: ${e.message}") }
+        }
+    }
+
+    /**
+     * Algo dicho o escrito mientras el agente trabaja: "pará" lo corta; cualquier otra cosa
+     * se la ve en el paso siguiente como una corrección.
+     */
+    private suspend fun routeWhileBusy(text: String) {
+        addLine(ChatLine(Speaker.USER, text))
+        if (isStopPhrase(text, settings.current.agentName)) {
+            pendingConfirmation?.complete(false)
+            cancelTasks()
+            val reply = "Listo, paré."
+            addLine(ChatLine(Speaker.ASSISTANT, reply))
+            _ui.update { it.copy(phase = Phase.SPEAKING, response = reply, status = "", confirmQuestion = null, taskRunning = false) }
+            say(reply)
+            _ui.update { it.copy(phase = idlePhase()) }
+            scheduleHide()
+            return
+        }
+        if (assistant.steer(text)) {
+            _ui.update { it.copy(phase = Phase.THINKING, status = "Entendido: $text") }
+            return
+        }
+        // La tarea justo terminó: es un pedido nuevo.
+        handleCommand(text, alreadyShown = true)
     }
 
     /** Olvida el contexto del LLM y empieza una conversación nueva. */
@@ -495,9 +594,9 @@ class AssistantController(
         }
     }
 
-    private suspend fun voiceSession() {
+    private suspend fun voiceSession(first: Boolean = true) {
         try {
-            var first = true
+            var first = first
             // Modo conversación: después de responder sigue escuchando sin la
             // palabra de activación, hasta que haya silencio o el usuario cierre.
             while (true) {
@@ -541,8 +640,8 @@ class AssistantController(
         }
     }
 
-    private suspend fun handleCommand(text: String) {
-        addLine(ChatLine(Speaker.USER, text))
+    private suspend fun handleCommand(text: String, alreadyShown: Boolean = false) {
+        if (!alreadyShown) addLine(ChatLine(Speaker.USER, text))
         _ui.update {
             it.copy(
                 phase = Phase.THINKING, overlayVisible = true, transcript = "",
@@ -563,6 +662,34 @@ class AssistantController(
                 return
             }
         }
+        // El pedido corre en su propio job (con el mismo origen: los del teléfono no confirman).
+        val origin = kotlin.coroutines.coroutineContext[RemoteRequest.Key]
+        val job = scope.launch(origin ?: kotlin.coroutines.EmptyCoroutineContext, start = CoroutineStart.LAZY) {
+            try {
+                runRequest(text)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e("Pedido", e)
+                _ui.update { it.copy(phase = idlePhase(), status = "Error: ${e.message}") }
+            }
+        }
+        taskJobs += job
+        _ui.update { it.copy(taskRunning = true) }
+        // Se anota al terminar el pedido, no al terminar de esperarlo: si la sesión de voz se
+        // cancela (se le habla al agente), el pedido sigue en marcha y se lo puede cortar.
+        job.invokeOnCompletion {
+            taskJobs -= job
+            if (taskJobs.isEmpty()) _ui.update { it.copy(taskRunning = false) }
+        }
+        job.start()
+        job.join()
+        // Cancelado ("pará", Esc Esc): no hay nada más que decir ni seguir escuchando.
+        if (job.isCancelled) throw CancellationException("Pedido cancelado")
+    }
+
+    /** Procesa el pedido con el cerebro, lo anota en el historial y dice la respuesta. */
+    private suspend fun runRequest(text: String) {
         hooks.start()
         val reply = try {
             assistant.process(text) { progress -> _ui.update { it.copy(status = progress) } }
@@ -734,6 +861,8 @@ class AssistantController(
             captura, usá element si hay una marca con número o coordenadas x,y. Después de cada acción recibís
             una captura nueva. Seguí hasta terminar toda la tarea sin pedir permiso para cada paso. Si podés
             resolverlo con un atajo de teclado o con una herramienta directa (open_app, open_url), preferí eso.
+            Si el usuario agrega algo mientras trabajás, tenelo en cuenta desde el paso siguiente.
+            ${if (hasVision()) "" else NO_VISION_NOTE}
             Nunca borres archivos ni envíes mensajes o compras sin que el usuario lo haya pedido explícitamente.
 
             Hacé las cosas vos con las herramientas: no le expliques al usuario los pasos para que los haga él.
@@ -747,6 +876,8 @@ class AssistantController(
     }
 
     private companion object {
+        const val NO_VISION_NOTE = "No ves la pantalla: usá screen_read y screen_tap. Si te piden dibujar, jugar o tocar algo sin " +
+            "nombre, explicá que hace falta un modelo con visión en Configuración → Cerebro → Modelo para controlar la pantalla."
         const val CONFIRM_TIMEOUT_MS = 20_000L
         const val HIDE_AFTER_MS = 6_000L
         const val TYPED_HIDE_AFTER_MS = 30_000L

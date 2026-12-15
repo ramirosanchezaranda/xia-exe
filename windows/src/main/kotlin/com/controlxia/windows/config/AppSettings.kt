@@ -32,6 +32,9 @@ data class LlmPreferences(
     val providers: Map<LlmProviderType, ProviderSettings> = mapOf(
         LlmProviderType.ANTHROPIC to ProviderSettings(model = "claude-opus-5-5", effort = "low"),
     ),
+    /** Modelo con visión solo para manejar la pantalla (null = el mismo de siempre). Usa la clave de ese proveedor. */
+    val screenProvider: LlmProviderType? = null,
+    val screenModel: String = "",
 ) {
     fun forType(type: LlmProviderType): ProviderSettings =
         providers[type] ?: ProviderSettings(
@@ -111,6 +114,8 @@ data class AppSettings(
     val onboardingDone: Boolean = false,
     /** Velocidad con la que el agente mueve el mouse. */
     val mouseSpeed: MouseSpeed = MouseSpeed.FAST,
+    /** Ya se le explicó al usuario que el agente usa el mouse y el teclado sin preguntar cada clic. */
+    val agentIntroShown: Boolean = false,
 ) {
     fun policy(category: ActionCategory): PermissionPolicy =
         permissions[category] ?: category.defaultPolicy

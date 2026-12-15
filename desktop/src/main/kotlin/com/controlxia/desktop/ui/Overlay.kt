@@ -67,7 +67,8 @@ import com.controlxia.windows.assistant.Speaker
 fun OverlayWindow(ui: AssistantUi, controller: AssistantController) {
     var typing by remember { mutableStateOf(false) }
     val busy = ui.phase == Phase.THINKING || ui.phase == Phase.SPEAKING || ui.phase == Phase.CONFIRMING
-    val wantsTyping = (typing || !ui.voiceInputReady) && !busy
+    // Con un pedido en marcha también se puede escribir: lo que se agrega le llega al agente.
+    val wantsTyping = (typing || !ui.voiceInputReady) && (!busy || ui.taskRunning)
     val state = rememberWindowState(
         position = WindowPosition.Aligned(Alignment.BottomEnd),
         size = DpSize(440.dp, 480.dp),
@@ -94,6 +95,16 @@ fun OverlayWindow(ui: AssistantUi, controller: AssistantController) {
                 }
             }
         }
+        // Si se cierra la caja mientras el agente trabaja, la ventana suelta el foco enseguida.
+        LaunchedEffect(wantsTyping) {
+            if (!wantsTyping && busy) {
+                window.focusableWindowState = false
+                if (window.isFocused) {
+                    window.isVisible = false
+                    window.isVisible = true
+                }
+            }
+        }
         XiaTheme {
             Box(Modifier.fillMaxSize().padding(end = 16.dp, bottom = 56.dp), contentAlignment = Alignment.BottomEnd) {
                 Column(
@@ -107,7 +118,7 @@ fun OverlayWindow(ui: AssistantUi, controller: AssistantController) {
                     Conversation(ui, Modifier.weight(1f, fill = false))
                     when {
                         ui.confirmQuestion != null -> Confirmation(ui.confirmQuestion!!, controller)
-                        wantsTyping -> TypeBox(onSubmit = { controller.submitText(it) })
+                        wantsTyping -> TypeBox(onSubmit = { typing = false; controller.submitText(it) })
                     }
                     Footer(ui, controller)
                 }

@@ -235,6 +235,37 @@ fun LlmSection(app: AppContext) {
         onSelect = { v -> app.settings.update { it.copy(llm = it.llm.copy(fallback = v)) } },
     )
     s.llm.fallback?.let { ProviderEditor(app, it) }
+
+    Hairline()
+    SectionLabel("Modelo para controlar la pantalla (opcional)")
+    Dropdown(
+        label = "Para dibujar, arrastrar y jugar conviene uno con visión y computer use",
+        options = listOf<LlmProviderType?>(null) + LlmProviderType.values().toList(),
+        selected = s.llm.screenProvider,
+        display = { it?.displayName ?: "El mismo de siempre" },
+        onSelect = { v -> app.settings.update { it.copy(llm = it.llm.copy(screenProvider = v)) } },
+    )
+    s.llm.screenProvider?.let { type ->
+        OutlinedTextField(
+            value = s.llm.screenModel,
+            onValueChange = { v -> app.settings.update { it.copy(llm = it.llm.copy(screenModel = v.trim())) } },
+            label = { Text("Modelo") },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
+        )
+        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            type.suggestedModels.take(4).forEach { m ->
+                TextButton(onClick = { app.settings.update { it.copy(llm = it.llm.copy(screenModel = m)) } }) {
+                    Text(m, style = MaterialTheme.typography.labelSmall)
+                }
+            }
+        }
+        Hint(
+            if (app.secrets.get(SecretStore.llmKey(type)).isBlank() && type.needsApiKey)
+                "Falta la API key de ${type.displayName}: cargala arriba, en el proveedor principal o el respaldo."
+            else "Usa la clave que ya cargaste para ${type.displayName}.",
+        )
+    }
 }
 
 /** Modelo, clave, URL y prueba de conexión de un proveedor (RF-21). */

@@ -12,6 +12,21 @@ class LlmConfigResolver(private val settings: SettingsRepository, private val se
         return listOfNotNull(s.llm.active, s.llm.fallback).distinct().mapNotNull { resolve(it) }
     }
 
+    /**
+     * El modelo elegido para manejar la pantalla. Vacío si no se eligió o falta
+     * la clave o la URL: ahí se usa el modelo de siempre.
+     */
+    fun screenChain(): List<LlmConfig> {
+        val llm = settings.current.llm
+        val type = llm.screenProvider ?: return emptyList()
+        if (llm.screenModel.isBlank()) return emptyList()
+        val key = secrets.get(SecretStore.llmKey(type))
+        if (type.needsApiKey && key.isBlank()) return emptyList()
+        val baseUrl = llm.forType(type).baseUrl.ifBlank { type.defaultBaseUrl.orEmpty() }
+        if (type.needsBaseUrl && baseUrl.isBlank()) return emptyList()
+        return listOf(LlmConfig(type, key, llm.screenModel.trim(), baseUrl.ifBlank { null }))
+    }
+
     /** Config de [type], o null si faltan datos (modelo, clave o URL). */
     fun resolve(type: LlmProviderType): LlmConfig? {
         val p = settings.current.llm.forType(type)

@@ -46,3 +46,19 @@ private val CLOSING_PHRASES = setOf(
     "chau", "chao", "hasta luego", "ya esta", "esta bien", "perfecto", "no gracias", "nada gracias",
     "listo gracias", "ok", "dale gracias", "basta", "termina", "terminamos",
 )
+
+private val STOP_PHRASE = Regex(
+    "^(?:(?:para|pare|parar|basta|cancela|cancelar|detenete|detente|detene|frena|frenar|stop)" +
+        "(?:\\s+(?:todo|ya|eso|por favor))*\\s*)+$",
+)
+
+/**
+ * ¿Lo dicho es solo una orden de parar ("pará", "basta", "cancelá todo")? Si trae algo más
+ * ("pará de usar negrita") es una corrección para el agente, no un freno.
+ */
+fun isStopPhrase(text: String, agentName: String = ""): Boolean {
+    var t = text.normalizeSpeech()
+    val name = agentName.normalizeSpeech()
+    if (name.isNotEmpty()) t = t.removePrefix("$name ").removeSuffix(" $name").trim()
+    return t.isNotEmpty() && STOP_PHRASE.matches(t)
+}
