@@ -1,4 +1,4 @@
-# Spec: Modo en vivo (inspirado en Skydive de OpenAI)
+# Spec: Agente de acciones y modo en vivo (inspirado en Skydive de OpenAI)
 
 Fecha: 2026-12-15 · Estado: para implementar · Plan: `docs/plans/2026-12-15-modo-en-vivo.md`
 
@@ -31,19 +31,37 @@ acciones delicadas (enviar, borrar para siempre) **se pausan y piden revisión**
 no guarda pantalla ni audio; el uso se mide en horas por semana.
 
 ControlXIA ya tiene control por accesibilidad (UI Automation numerada),
-comandos directos, MCP, mouse/teclado, Whisper y TTS. Lo que falta es el
-**bucle en tiempo real** y la **pizarra**.
+comandos directos, MCP, mouse/teclado, Whisper y TTS. Lo que falta, en este
+orden de importancia:
+
+1. Un **agente de acciones** que haga la tarea entera como Skydive: con
+   "manos" completas (clics de todo tipo, arrastrar, dibujar, rueda, teclas,
+   escribir, capturas con marcas y zoom), que siga paso a paso hasta terminar,
+   que acepte correcciones mientras trabaja y que pare al instante. Se le pide
+   **por voz o por escrito**, en el modo normal y en el modo en vivo.
+2. El **bucle en tiempo real** (voz en streaming + pantalla como video).
+3. La **pizarra**.
+
+**Límite honesto.** El modelo de Skydive (GPT-6.1 Terra) no está disponible por
+API. Reproducimos su arquitectura con lo que sí está: un modelo de voz en tiempo
+real (Gemini Live u OpenAI Realtime) para conversar y un modelo con visión que
+sabe usar computadoras (Gemini, Claude o GPT, el que el usuario elija) para las
+manos. Va a ser más lento que Skydive (segundos por acción, no décimas); lo
+compensamos con `screen_tap` por accesibilidad cuando los botones tienen nombre,
+`do_steps` para tandas y acciones al instante en vivo.
 
 ## 2. Qué construimos (mapeo Skydive → ControlXIA)
 
 | Skydive | ControlXIA |
 |---|---|
+| Hace la tarea entera con mouse y teclado, sin pedir permiso para cada clic | **Agente de acciones** (§2.1) con la herramienta `computer`, hasta 60 pasos por pedido; ver la pantalla y usar mouse/teclado quedan permitidos por defecto. |
+| Interrumpir y corregir mientras trabaja | Lo que digas o escribas durante una tarea se le pasa al agente en el paso siguiente (`steer`); "pará" o Esc Esc la cortan. |
 | Video continuo de la pantalla + audio en streaming | **Sesión en vivo** con Gemini Live (por defecto: acepta video, audio y tools) u OpenAI Realtime (imágenes puntuales). |
 | Empieza a actuar mientras hablás | El modelo en tiempo real llama tools en medio del turno; las acciones corren en orden, de a una. |
 | Overlay con textos, dibujos, círculos y checklists | **Pizarra**: tarjetas con viñetas tildables, marcos/círculos sobre elementos, flechas con etiqueta y un "pulso" donde va a tocar. También en el modo normal. |
 | Enseñar paso a paso | **Modo enseñar**: el agente marca el próximo control, explica y espera a que el usuario lo haga (`wait_for_user`). |
 | Usar programas desconocidos | **Notas por programa** + leer la ayuda web (`read_web_page`) + explorar la UI con `screen_read`. |
-| 17×–26× más rápido | `do_steps` (varias acciones en una sola llamada) y velocidad de mouse configurable. |
+| 17×–26× más rápido | `screen_tap` por accesibilidad cuando hay nombres, `do_steps` (varias acciones en una sola llamada), acciones al instante en vivo y velocidad de mouse configurable. Igual va a ser más lento que Skydive (ver "Límite honesto"). |
 | Prioridad del usuario / Esc Esc / mismo atajo | Hooks de mouse y teclado de bajo nivel: el agente espera mientras el usuario usa la PC; Esc Esc o Ctrl+Alt+Espacio paran todo. |
 | Pausa y revisión en acciones delicadas | Lo SENSITIVE se confirma **localmente** (botones o "sí/no" reconocido en la PC); el modelo no puede aprobarse solo. |
 | Escribir sin perder foco | Cajita de texto en el indicador flotante, que no roba el foco hasta que la tocás. |
@@ -51,8 +69,76 @@ comandos directos, MCP, mouse/teclado, Whisper y TTS. Lo que falta es el
 | Límite de horas | Límite de minutos por día (por defecto 60) con medidor en el indicador. |
 
 Fuera de alcance de v1: imágenes generadas dentro de las tarjetas, dibujo a mano
-alzada, grabar la sesión, usar el modo en vivo desde el teléfono, proveedores
+alzada sobre la pizarra (el agente sí dibuja dentro de los programas con
+`drag`), grabar la sesión, usar el modo en vivo desde el teléfono, proveedores
 locales en tiempo real (Ollama no tiene API en vivo).
+
+### 2.1 El agente de acciones (núcleo)
+
+**Cómo trabaja.** Le pedís algo ("abrí el Paint y dibujá un reloj con los
+números", "jugá al 2048", "completá este formulario con mis datos"). El agente
+saca una captura de la ventana activa con **marcas numeradas** sobre los
+elementos que detecta UI Automation, decide la próxima acción, la hace, recibe
+una captura nueva y sigue así hasta terminar o hasta 60 pasos. Si los botones
+tienen nombre prefiere `screen_read`/`screen_tap` (más rápido y exacto); para
+dibujar, arrastrar, jugar o tocar cosas sin nombre usa `computer`.
+
+**Las manos: herramienta `computer`.**
+
+| Acción | Qué hace |
+|---|---|
+| `screenshot` | Captura nueva con marcas (no en vivo: ahí ya hay video) |
+| `zoom` | Recorte ampliado de una zona de la última captura (no en vivo) |
+| `click`, `double_click`, `triple_click`, `right_click`, `middle_click` | Clics en `x,y` o en la marca `element` |
+| `mouse_down`, `mouse_up`, `move` | Apretar, soltar o mover sin soltar (para arrastres a mano) |
+| `drag` | Arrastrar de un punto a otro (`end_x`, `end_y`) o por un camino `path` de hasta 200 puntos: así dibuja |
+| `scroll` | Rueda arriba/abajo/izquierda/derecha, 1–30 pasos, en un punto |
+| `type` | Escribir texto, con Enter opcional |
+| `key`, `key_down`, `key_up` | Atajos ("ctrl+shift+s"), flechas para juegos, o mantener una tecla |
+| `wait` | Esperar 0,1–5 s a que cargue algo |
+
+- Coordenadas: con Gemini van de 0 a 999 sobre la última imagen (como su
+  computer use); con Claude, GPT y el resto, en píxeles de la captura. Si se
+  pasan del borde se ajustan al borde. Funciona con escalado de Windows y
+  varios monitores (se captura el monitor de la ventana activa).
+- Cada acción mueve el mouse de forma visible (velocidad configurable) y hace
+  un "pulso" en la pizarra donde va a tocar.
+- `computer` reemplaza a `look_at_screen`, `mouse_click`, `mouse_move` y
+  `scroll`. Siguen `type_text`, `press_keys`, `screen_read`, `screen_tap` y
+  `screen_type`.
+
+**Qué modelo maneja las manos.** Por defecto el mismo LLM del asistente si
+tiene visión. En Configuración → LLM hay un campo nuevo, **"Modelo para
+controlar la pantalla (opcional)"**, para elegir otro (por ejemplo, un modelo
+de Gemini o Claude con computer use) solo para las tareas de pantalla. Si
+ninguno tiene visión, el agente usa solo accesibilidad y lo avisa.
+
+**Pedir, corregir y parar mientras trabaja.**
+- Por voz (palabra clave o atajo) o por escrito (la caja de texto del overlay
+  queda visible mientras hay una tarea).
+- Si lo que decís es una orden de parar ("pará", "basta", "cancelá todo",
+  "detenete", "frená", "stop"), corta la tarea y dice "Listo, paré.".
+- Cualquier otra cosa durante una tarea es una corrección: el agente la ve en
+  el paso siguiente como "El usuario agrega mientras trabajás: «…»" y responde
+  "Entendido: …" en el progreso. Si la tarea justo terminó, se toma como pedido
+  nuevo.
+- Esc dos veces en menos de 1 s también corta (§3.4).
+
+**Permisos por defecto.** Para trabajar como Skydive, "Ver la pantalla"
+(`SCREEN_READ`) y "Mouse y teclado" (`INPUT_CONTROL`) pasan a **Permitir**. Lo
+delicado (`SENSITIVE`: enviar, comprar, pagar, publicar, borrar) **sigue
+preguntando siempre**, también cuando el agente toca una zona cuyo botón tiene
+ese nombre. Se puede volver a "Preguntar" en Configuración → Permisos.
+
+**Memoria.** En la conversación quedan como mucho las 3 capturas más nuevas;
+las anteriores se reemplazan por "(captura anterior omitida)" para no gastar
+contexto.
+
+**En el modo en vivo.** Las acciones sueltas (una flecha, un clic, subir el
+volumen) las hace el modelo de voz al instante con `computer` sobre el video.
+Las tareas largas las delega al agente con `do_task` y sigue conversando;
+`steer_task` le pasa correcciones y `stop_task` (o "pará", Esc Esc) la corta.
+Cuando termina, la app le avisa al modelo de voz para que te lo cuente.
 
 ## 3. Experiencia
 
@@ -93,7 +179,7 @@ Capa transparente sobre todas las pantallas que deja pasar los clics. Muestra:
   pendientes esperan. Siguen cuando pasan **2 s** sin actividad (configurable).
   Si pasan 60 s sin poder actuar, la acción se cancela y se le avisa al modelo.
 - **Esc dos veces en menos de 1 s** cancela el pedido en curso (modo normal) o
-  termina la sesión en vivo.
+  termina la sesión en vivo (y la tarea que esté corriendo).
 
 ### 3.5 Acciones delicadas
 Igual que hoy: la categoría SENSITIVE (Enviar, Comprar, Pagar, Publicar, Borrar)
@@ -144,6 +230,9 @@ recomienda auricular.
 
 | Tool | Categoría | Modo | Qué hace |
 |---|---|---|---|
+| `computer` | INPUT_CONTROL (SCREEN_READ para `screenshot`/`zoom`, INFO para `wait`, SENSITIVE si el destino es delicado) | ambos | Las manos del agente (§2.1) |
+| `do_task` | INFO | en vivo | Le pasa una tarea de varios pasos al agente y vuelve al instante |
+| `steer_task` / `stop_task` / `task_status` | INFO | en vivo | Corregir, parar o consultar la tarea en curso |
 | `overlay_card` | INFO | ambos | Tarjeta con título, texto y viñetas |
 | `overlay_check` | INFO | ambos | Tilda/destilda la viñeta N (desde 1) |
 | `overlay_mark` | INFO | ambos | Marco o círculo sobre un elemento o zona |
@@ -155,7 +244,9 @@ recomienda auricular.
 | `read_web_page` | WEB | ambos | Texto de una página (máx. 6000 caracteres) |
 | `end_live` | INFO | en vivo | Termina la sesión |
 
-En vivo no se ofrece `look_at_screen` (ya hay video).
+Se borran `look_at_screen`, `mouse_click`, `mouse_move` y `scroll` (los
+reemplaza `computer`). En vivo, `computer` no tiene `screenshot` ni `zoom` (ya
+hay video).
 
 ## 6. Configuración (sección "En vivo")
 
@@ -174,9 +265,16 @@ En vivo no se ofrece `look_at_screen` (ya hay video).
 | Instrucciones personalizadas | vacío (se usan también en el modo normal) |
 | Botón "Borrar lo aprendido de los programas" | — |
 
+Fuera de esta sección: **"Modelo para controlar la pantalla (opcional)"** en
+Configuración → LLM (§2.1), y los nuevos valores por defecto de Permisos ("Ver
+la pantalla" y "Mouse y teclado" en Permitir).
+
 ## 7. Privacidad y seguridad
 - Pantalla y audio nunca se escriben a disco; solo viajan al proveedor durante
-  la sesión. El indicador muestra cuándo se comparte la pantalla.
+  la sesión o la tarea. El indicador muestra cuándo se comparte la pantalla.
+- Que mouse y teclado queden permitidos por defecto se explica la primera vez
+  que el agente actúa ("Voy a usar el mouse y el teclado; lo delicado te lo
+  pregunto. Podés cambiarlo en Permisos.").
 - El historial guarda solo las transcripciones finales (si el historial está
   activado).
 - Las claves quedan en el Administrador de credenciales; nunca en URLs ni logs.
@@ -186,9 +284,13 @@ En vivo no se ofrece `look_at_screen` (ya hay video).
 - El teléfono no puede iniciar el modo en vivo.
 
 ## 8. Fases (cada una se entrega sola)
-- **A. Pizarra y control rápido** (sirve con el asistente actual): ToolGate,
-  pizarra, `do_steps`, mouse animado, prioridad del usuario + Esc Esc.
-- **B. Sesión en vivo**: proveedores, pantalla, audio, confirmaciones,
-  controlador, atajo, indicador y configuración.
-- **C. Enseñar y aprender**: `wait_for_user`, prompt de enseñar, notas por
+- **A. Agente de acciones (núcleo)** (sirve con el asistente actual, por voz o
+  por escrito): ToolGate, mouse animado, capturas con marcas y coordenadas,
+  herramienta `computer`, tareas largas con correcciones, prioridad del
+  usuario + Esc Esc, "pará" y correcciones por voz/texto, `do_steps`.
+- **B. Pizarra**: tarjetas, marcas, flechas y pulso, también en el modo normal.
+- **C. Sesión en vivo**: proveedores, video de la pantalla, audio,
+  confirmaciones, controlador, atajo, indicador, configuración y tareas largas
+  en vivo (`do_task`).
+- **D. Enseñar y aprender**: `wait_for_user`, prompt de enseñar, notas por
   programa y `read_web_page`.

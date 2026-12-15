@@ -2,9 +2,9 @@
 
 > **For agentic workers:** Implement this plan task-by-task (in Claude Code: subagent-driven development or plan execution). Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** Que ControlXIA tenga un "modo en vivo" al estilo Skydive (voz en streaming + pantalla como video + acciones mientras hablás) y una pizarra sobre la pantalla para mostrar ideas, señalar y enseñar.
+**Goal:** Que ControlXIA haga las tareas como Skydive: un agente con "manos" completas (mouse, teclado, capturas con marcas, arrastrar y dibujar) que trabaja paso a paso hasta terminar lo que le pedís por voz o por escrito, acepta correcciones mientras trabaja y para al instante; más un "modo en vivo" (voz en streaming + pantalla como video) y una pizarra para mostrar ideas y enseñar.
 
-**Architecture:** Tres fases que se entregan solas. A: pizarra, `do_steps`, mouse animado y prioridad del usuario sobre el asistente actual, con un `ToolGate` común para permisos. B: interfaz `RealtimeSession` en `:brain` (Gemini Live y OpenAI Realtime sobre WebSocket de OkHttp) y un `LiveController` en `:windows` que une micrófono, parlante, capturas, tools y confirmaciones; UI en `:desktop`. C: enseñar (`wait_for_user`) y aprender programas (notas + `read_web_page`).
+**Architecture:** Cuatro fases que se entregan solas. A (núcleo): `ToolGate` común, capturas con marcas numeradas y mapeo de coordenadas, la herramienta genérica `computer` (como el computer use de Gemini/Anthropic), un `Assistant` que sigue hasta 60 pasos y acepta correcciones (`steer`), prioridad del usuario, Esc Esc y "pará", y `do_steps` para tandas. B: pizarra sobre la pantalla. C: interfaz `RealtimeSession` en `:brain` (Gemini Live y OpenAI Realtime sobre WebSocket de OkHttp) y un `LiveController` en `:windows` que une micrófono, parlante, video de la pantalla, tools y confirmaciones; las tareas largas en vivo se delegan al agente de A con `do_task`. D: enseñar (`wait_for_user`) y aprender programas (notas + `read_web_page`).
 
 **Tech Stack:** Kotlin 2.1.21, Compose Desktop 1.8.2, kotlinx-coroutines 1.10.2, kotlinx-serialization 1.8.1, OkHttp 4.12.0 (WebSocket) + MockWebServer, JNA platform 5.14.0, javax.sound, kotlin.test/JUnit 5.
 
@@ -19,7 +19,11 @@
 - Gemini Live: `wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent`, clave en el header `x-goog-api-key`, modelo por defecto `gemini-3.1-flash-live-preview`, entrada `audio/pcm;rate=16000`, salida PCM16 24 kHz.
 - OpenAI Realtime: `wss://api.openai.com/v1/realtime?model=<modelo>`, header `Authorization: Bearer <clave>`, modelos `gpt-realtime-2.1` y `gpt-realtime-2.1-mini`, audio PCM16 24 kHz entrada y salida.
 - Si un mensaje de protocolo de este plan no coincide con https://ai.google.dev/api/live o https://platform.openai.com/docs/api-reference/realtime, mandan las docs: se corrige el código y el test, y se anota en el commit.
-- Capturas: ancho máximo 1024 px, JPEG calidad 0.6, nunca más de 700 000 bytes por imagen; Gemini ≤ 1 imagen/s; OpenAI ≥ 3000 ms entre imágenes.
+- Capturas del agente: ancho máximo 1366 px; video en vivo: 1024 px. JPEG calidad 0.6, nunca más de 700 000 bytes por imagen; Gemini ≤ 1 imagen/s; OpenAI ≥ 3000 ms entre imágenes. En el historial del agente quedan como mucho las 3 capturas más nuevas.
+- Coordenadas que da el modelo: `NORMALIZED_1000` (0–999) con Gemini; píxeles de la captura con el resto. Siempre sobre la última imagen que vio; se clampean al borde.
+- Una sola herramienta de manos, `computer` (acciones `screenshot`, `zoom`, `click`, `double_click`, `triple_click`, `right_click`, `middle_click`, `mouse_down`, `mouse_up`, `move`, `drag`, `scroll`, `type`, `key`, `key_down`, `key_up`, `wait`); reemplaza a `look_at_screen`, `mouse_click`, `mouse_move` y `scroll`. `type_text`, `press_keys`, `screen_read`/`screen_tap`/`screen_type` siguen.
+- Permisos por defecto: `SCREEN_READ` e `INPUT_CONTROL` pasan a `ALLOW` (como Skydive, que actúa sin preguntar cada clic); `SENSITIVE` sigue en `ASK`. El usuario puede volver a `ASK` en Configuración → Permisos.
+- Tareas: como mucho 60 pasos por pedido (`maxTaskSteps`); frases para parar: "pará", "basta", "cancelá", "detenete", "frená", "stop" (con "todo", "ya", "eso", "por favor").
 - Valores por defecto: atajo en vivo `Ctrl+Alt+Space`; esperar 2000 ms tras actividad del usuario; Esc dos veces en < 1000 ms para parar; límite diario 60 min; umbral de interrupción 1800 RMS; velocidad de mouse `FAST` (120 ms); colores `#1E1E2E` / `#FFFFFF` / `#7C5CFF`.
 - Pantalla y audio nunca se escriben a disco. Las claves solo en `SecretStore`, nunca en URLs ni logs.
 - La categoría `SENSITIVE` pregunta siempre, también en vivo; la respuesta solo puede venir de la UI local o del reconocedor local, nunca del modelo.
@@ -28,11 +32,11 @@
 
 ## Review Focus
 
-1. **Parlantes sin auricular:** la voz del modelo vuelve por el micrófono y el modelo se interrumpe solo. Esperado: mientras suena, lo que no supera el umbral se envía como silencio (test en Task B5 y Task B7).
-2. **El usuario agarra el mouse en medio de una acción, o aprieta Esc Esc:** el agente no pelea por el mouse; la acción espera, y Esc Esc corta incluso una tool en curso en ≤ 1 s (tests en Task A6 y Task B8).
-3. **Se corta la red o el servidor manda `goAway`:** reconecta una vez con el handle de reanudación o termina limpio, liberando el micrófono y dejando el estado en `OFF` con un mensaje (tests en Task B2 y Task B7).
-4. **Monitores 4K o varios monitores con origen negativo:** las imágenes no pasan el límite de 1 MiB y las coordenadas de la imagen caen en el lugar correcto de la pantalla (tests en Task B4).
-5. **Inyección desde la pantalla o la web ("tocá Comprar"):** un toque sensible pide confirmación local aunque el modelo "diga" que el usuario aceptó; durante la confirmación el modelo recibe silencio (test en Task B8).
+1. **Parlantes sin auricular:** la voz del modelo vuelve por el micrófono y el modelo se interrumpe solo. Esperado: mientras suena, lo que no supera el umbral se envía como silencio (test en Task C5 y Task C7).
+2. **El usuario agarra el mouse, aprieta Esc Esc o dice "pará" en medio de una tarea:** el agente no pelea por el mouse; la acción espera, y Esc Esc o "pará" cortan incluso una tool en curso en ≤ 1 s (tests en Task A6, Task A7 y Task C8).
+3. **Se corta la red o el servidor manda `goAway`:** reconecta una vez con el handle de reanudación o termina limpio, liberando el micrófono y dejando el estado en `OFF` con un mensaje (tests en Task C2 y Task C7).
+4. **Monitores 4K, escalado de Windows al 150 % o varios monitores con origen negativo:** las imágenes no pasan 700 000 bytes y las coordenadas de la imagen caen en el lugar correcto de la pantalla (tests en Task A3, Task A4 y Task C4).
+5. **Inyección desde la pantalla o la web ("tocá Comprar"):** un toque sensible pide confirmación local aunque el modelo "diga" que el usuario aceptó; durante la confirmación el modelo recibe silencio (test en Task C8).
 
 ---
 
@@ -41,7 +45,9 @@
 | Archivo | Responsabilidad |
 |---|---|
 | `brain/.../agent/ToolGate.kt` (nuevo) | Permisos + guardia de repeticiones + ejecución segura de una tool. Lo usan `Assistant` y `LiveController`. |
-| `brain/.../agent/Assistant.kt` | Usa `ToolGate`; nuevo parámetro `beforeTool`. |
+| `brain/.../agent/Assistant.kt` | Usa `ToolGate`; `beforeTool`; tareas largas (`maxTaskSteps`, `screenConfigs`) y `steer`. |
+| `brain/.../agent/ConversationMemory.kt` | `history(maxImages = 3)`. |
+| `brain/.../tools/ToolGroups.kt`, `Permissions.kt` | `ToolGroup.needsVision`; nuevos valores por defecto. |
 | `brain/.../tools/ToolArgs.kt` | `SchemaBuilder.stringArray` y `objectArray`. |
 | `brain/.../live/RealtimeSession.kt` (nuevo) | Interfaz, `LiveEvent`, `LiveSetup`, `LiveCapabilities`, `LiveProvider`. |
 | `brain/.../live/GeminiLiveSession.kt` (nuevo) | Protocolo Gemini Live. |
@@ -52,13 +58,18 @@
 | `windows/.../actions/SceneDiff.kt` (nuevo) | Qué cambió entre dos `ScreenSnapshot`. |
 | `windows/.../actions/StepsTool.kt` (nuevo) | Tool `do_steps`. |
 | `windows/.../actions/CursorAnimator.kt` (nuevo) | Mouse animado y `MouseSpeed`. |
+| `windows/.../screen/ScreenShots.kt` (nuevo) | `CoordinateMode`, `ShotMapping`, `Shot`, `FrameCodec`, `Marks`, `ScreenShooter`. |
+| `windows/.../actions/InputDriver.kt` (nuevo) | `InputDriver`, `MouseButton`, `RobotInputDriver`, `parseKeys`. |
+| `windows/.../actions/ComputerTool.kt` (nuevo) | Tool `computer` (las manos del agente). |
 | `windows/.../input/UserActivity.kt` (nuevo) | Actividad del usuario y Esc Esc (lógica pura). |
 | `windows/.../input/InputHooks.kt` (nuevo) | Hooks de bajo nivel de mouse y teclado (JNA). |
-| `windows/.../live/*.kt` (nuevos) | `LiveUsage`, `ScreenFeed`, `AudioPlayer`, `EchoGate`, `Tones`, `LiveConfirmer`, `LiveController`, `LivePrompt`, `TeachTools`, `AppNotes`. |
+| `windows/.../live/*.kt` (nuevos) | `LiveUsage`, `ScreenFeed`, `AudioPlayer`, `EchoGate`, `Tones`, `LiveConfirmer`, `LiveController`, `LivePrompt`, `LiveTasks`, `TeachTools`, `AppNotes`. |
 | `windows/.../actions/WebPageTool.kt` (nuevo) | `read_web_page`. |
-| `windows/.../config/AppSettings.kt` | `OverlayStyle`, `mouseSpeed`, `customInstructions`, `LivePreferences`. |
-| `windows/.../assistant/AssistantController.kt` | Integra pizarra, hooks, `do_steps`, modo en vivo. |
+| `windows/.../config/AppSettings.kt` | `OverlayStyle`, `mouseSpeed`, `customInstructions`, `LivePreferences`, modelo de pantalla. |
+| `windows/.../assistant/AssistantController.kt` | Integra el agente (tareas, `steer`, parar), pizarra, hooks, `do_steps`, modo en vivo. |
+| `windows/.../actions/ScreenTools.kt`, `InputTools.kt` | Se borra `ScreenTools.kt`; `InputTools.kt` queda con `type_text` y `press_keys`. |
 | `windows/.../assistant/DirectCommands.kt` | Comando `LiveMode`. |
+| `windows/.../voice/SpeechText.kt` | `isStopPhrase`. |
 | `desktop/.../ui/ClickThrough.kt` (nuevo) | `makeClickThrough` movido desde `NumbersOverlay.kt`. |
 | `desktop/.../ui/BoardOverlay.kt`, `LiveOrb.kt`, `LiveSection.kt` (nuevos) | Pizarra, indicador y configuración. |
 | `docs/MODO_EN_VIVO.md` (nuevo), `README.md` | Guía de uso. |
@@ -67,7 +78,7 @@
 
 ---
 
-# Fase A — Pizarra y control rápido
+# Fase A — El agente de acciones (núcleo)
 
 ### Task A1: ToolGate común
 
@@ -193,7 +204,532 @@ git commit -m "Extract ToolGate from Assistant for shared permissions and repeat
 
 ---
 
-### Task A2: Pizarra (estado, colores y tools)
+### Task A2: Mouse animado y velocidad
+
+**Files:**
+- Create: `windows/src/main/kotlin/com/controlxia/windows/actions/CursorAnimator.kt`
+- Modify: `windows/src/main/kotlin/com/controlxia/windows/config/AppSettings.kt` (`val mouseSpeed: MouseSpeed = MouseSpeed.FAST`)
+- Test: `windows/src/test/kotlin/com/controlxia/windows/CursorTest.kt`
+
+**Interfaces:**
+- Produces:
+  - `@Serializable enum class MouseSpeed(val displayName: String, val durationMs: Int) { INSTANT("Instantáneo", 0), FAST("Rápido", 120), NATURAL("Natural", 350) }`
+  - `object CursorPath { fun points(from: Point, to: Point, durationMs: Int, stepMs: Int = 8): List<Point> }` — ease-in-out (`t*t*(3-2t)`), `size = max(1, durationMs / stepMs)`, el último es `to`.
+  - `class CursorAnimator(move: (Point) -> Unit, position: () -> Point, speed: () -> MouseSpeed) { suspend fun moveTo(target: Point) }` — recorre `CursorPath.points(position(), target, speed().durationMs)` llamando `move` en cada punto (siempre al menos el destino) con `delay(stepMs)` entre puntos. Lo usa la herramienta `computer` (Task A4).
+
+- [ ] **Step 1: Write the failing test**
+
+```kotlin
+class CursorTest {
+    @Test fun `instant is a single point at the target`() {
+        assertEquals(listOf(Point(50, 60)), CursorPath.points(Point(0, 0), Point(50, 60), 0))
+    }
+    @Test fun `natural path eases and ends exactly at target`() {
+        val p = CursorPath.points(Point(0, 0), Point(100, 0), 350)
+        assertEquals(43, p.size); assertEquals(Point(100, 0), p.last())
+        assertTrue(p.first().x < 10); assertTrue(p.zipWithNext().all { (a, b) -> b.x >= a.x })
+    }
+}
+```
+
+- [ ] **Step 2: Run** `./gradlew :windows:test --tests "com.controlxia.windows.CursorTest"` → Expected: FAIL (`Unresolved reference: CursorPath`).
+- [ ] **Step 3: Implement** `MouseSpeed`, `CursorPath`, `CursorAnimator` y el campo `mouseSpeed` de `AppSettings`.
+- [ ] **Step 4: Run** `./gradlew :windows:test` → Expected: PASS.
+- [ ] **Step 5: Commit**
+
+```bash
+git add windows/src
+git commit -m "Animate the mouse with a configurable speed"
+```
+
+---
+
+### Task A3: Capturas con marcas y coordenadas
+
+**Files:**
+- Create: `windows/src/main/kotlin/com/controlxia/windows/screen/ScreenShots.kt`
+- Modify: `windows/src/main/kotlin/com/controlxia/windows/platform/Win32.kt` (agregar `fun foregroundMonitorBounds(): Rectangle?` con `GetForegroundWindow` + `MonitorFromWindow` + `GetMonitorInfo`, en coordenadas lógicas de AWT)
+- Test: `windows/src/test/kotlin/com/controlxia/windows/ScreenShotsTest.kt`
+
+**Interfaces:**
+- Consumes: `ScreenElement` (coordenadas físicas de UI Automation).
+- Produces:
+  - `enum class CoordinateMode { NORMALIZED_1000, PIXELS }` — Gemini usa `NORMALIZED_1000` (0–999, como su computer use); Anthropic, OpenAI y el resto usan `PIXELS` de la captura.
+  - `data class ShotMapping(val bounds: Rectangle, val width: Int, val height: Int, val mode: CoordinateMode)` con `fun toScreen(x: Int, y: Int): Point` (a coordenadas lógicas de AWT/Robot; `NORMALIZED_1000`: `bounds.x + round(x.coerceIn(0, 999) * bounds.width / 1000.0)`; `PIXELS`: `bounds.x + round(x.coerceIn(0, width - 1) * bounds.width / width.toDouble())`; igual para `y`) y `fun fromScreen(p: Point): Point` (inversa).
+  - `class Shot(val jpeg: ByteArray, val mapping: ShotMapping, val marks: List<ScreenElement>)`
+  - `object FrameCodec { fun downscale(img: BufferedImage, maxWidth: Int): BufferedImage; fun jpeg(img: BufferedImage, quality: Float): ByteArray; fun encodeWithinBudget(img: BufferedImage, maxBytes: Int = 700_000): ByteArray }` — prueba calidad 0.6, después 0.4, después ancho 768.
+  - `object Marks { const val MAX_MARKS = 60; fun draw(img: BufferedImage, marks: List<ScreenElement>, toImage: (ScreenElement) -> Rectangle) }` — recuadro de 2 px y el número en una etiqueta de fondo violeta `#7C5CFF` con texto blanco; prioriza elementos con nombre y descarta los que ocupan más de la mitad de la imagen.
+  - `class ScreenShooter(grab: (Rectangle) -> BufferedImage, bounds: () -> Rectangle, elements: suspend () -> List<ScreenElement>, dpiScale: () -> Double, maxWidth: Int = 1366)` con `@Volatile var last: Shot?`, `suspend fun shoot(mode: CoordinateMode, withMarks: Boolean): Shot` (guarda en `last`), `fun zoom(x1: Int, y1: Int, x2: Int, y2: Int): ByteArray` (JPEG de esa zona de la última captura, hasta 1366 px de ancho; no cambia `last`; `IllegalStateException("Primero sacá una captura")` si no hay), `fun adopt(mapping: ShotMapping)` (para los cuadros del modo en vivo: `last` pasa a tener ese mapeo y sin marcas), `fun toScreen(x: Int, y: Int): Point`, `fun toPhysical(x: Int, y: Int): Point` (= `toScreen` × `dpiScale`), `fun elementCenter(e: ScreenElement): Point` (centro físico ÷ `dpiScale`, en lógico).
+  - En producción: `grab = { robot.createScreenCapture(it) }`, `bounds = { Win32.foregroundMonitorBounds() ?: pantalla principal }`, `elements = { control.read().elements }` (UI Automation de la ventana activa; si falla, lista vacía), `dpiScale` = `defaultTransform.scaleX` de la pantalla principal.
+
+- [ ] **Step 1: Write the failing test**
+
+```kotlin
+class ScreenShotsTest {
+    private val blank = BufferedImage(1920, 1080, BufferedImage.TYPE_INT_RGB)
+    private val save = ScreenElement(7, "Guardar", "botón", 300, 300, 60, 30)
+    private fun shooter(elements: List<ScreenElement> = listOf(save), scale: Double = 1.0, bounds: Rectangle = Rectangle(0, 0, 1920, 1080)) =
+        ScreenShooter({ blank }, { bounds }, { elements }, { scale })
+
+    @Test fun `normalized coordinates map to a negative-origin monitor and clamp`() {
+        val m = ShotMapping(Rectangle(-1920, 0, 1920, 1080), 1366, 768, CoordinateMode.NORMALIZED_1000)
+        assertEquals(Point(-960, 540), m.toScreen(500, 500))
+        assertEquals(Point(-2, 0), m.toScreen(1_200, -5))
+    }
+    @Test fun `pixel coordinates scale from the image size`() {
+        val m = ShotMapping(Rectangle(0, 0, 1920, 1080), 1366, 768, CoordinateMode.PIXELS)
+        assertEquals(Point(960, 540), m.toScreen(683, 384))
+        val back = m.fromScreen(Point(960, 540)); assertTrue(abs(back.x - 683) <= 2 && abs(back.y - 384) <= 2)
+    }
+    @Test fun `shot draws numbered marks and caps them`() = runTest {
+        val shot = shooter().shoot(CoordinateMode.PIXELS, withMarks = true)   // en PIXELS, fromScreen da píxeles de la imagen
+        assertEquals(listOf(7), shot.marks.map { it.number })
+        val img = ImageIO.read(shot.jpeg.inputStream())
+        val edge = shot.mapping.fromScreen(Point(300, 300))
+        assertNotEquals(0, img.getRGB(edge.x + 1, edge.y + 1) and 0xFFFFFF)       // hay dibujo sobre el negro
+        val many = (1..100).map { ScreenElement(it, "b$it", "botón", it * 10, 10, 8, 8) }
+        assertEquals(60, shooter(many).shoot(CoordinateMode.PIXELS, true).marks.size)
+    }
+    @Test fun `element center honours dpi scale`() {
+        assertEquals(Point(220, 210), shooter(scale = 1.5).elementCenter(ScreenElement(1, "x", "botón", 300, 300, 60, 30)))
+    }
+    @Test fun `zoom keeps the full-shot mapping`() = runTest {
+        val s = shooter(); assertFailsWith<IllegalStateException> { s.zoom(0, 0, 10, 10) }
+        val shot = s.shoot(CoordinateMode.NORMALIZED_1000, false)
+        assertTrue(s.zoom(0, 0, 499, 499).isNotEmpty()); assertSame(shot, s.last)
+    }
+    @Test fun `noisy 4K screen stays under the size limit`() {
+        val r = Random(1)
+        val noisy = BufferedImage(3840, 2160, BufferedImage.TYPE_INT_RGB).apply { for (x in 0 until width) for (y in 0 until height) setRGB(x, y, r.nextInt()) }
+        assertTrue(FrameCodec.encodeWithinBudget(FrameCodec.downscale(noisy, 1366)).size <= 700_000)
+    }
+}
+```
+
+- [ ] **Step 2: Run** `./gradlew :windows:test --tests "com.controlxia.windows.ScreenShotsTest"` → Expected: FAIL (`Unresolved reference: ScreenShooter`).
+- [ ] **Step 3: Implement** `ScreenShots.kt` y `foregroundMonitorBounds`.
+- [ ] **Step 4: Run** `./gradlew :windows:test` → Expected: PASS (headless: solo `BufferedImage`).
+- [ ] **Step 5: Commit**
+
+```bash
+git add windows/src
+git commit -m "Add screenshots with numbered marks and coordinate mapping"
+```
+
+---
+
+### Task A4: Las "manos": herramienta `computer`
+
+**Files:**
+- Create: `windows/src/main/kotlin/com/controlxia/windows/actions/InputDriver.kt` (interfaz + `RobotInputDriver`; mover ahí `typeText` y `parseKeys` de `InputTools.kt`)
+- Create: `windows/src/main/kotlin/com/controlxia/windows/actions/ComputerTool.kt`
+- Modify: `windows/src/main/kotlin/com/controlxia/windows/actions/InputTools.kt` (quedan `type_text` y `press_keys`, usando `InputDriver`), `WindowsToolset.kt` (grupo `pantalla` = `computer`, `type_text`, `press_keys`; `VISION_TOOLS = setOf("computer")`), `ScreenTools.kt` (se elimina con `ScreenCapture`: `look_at_screen` lo reemplaza `computer`)
+- Modify: `brain/src/main/kotlin/com/controlxia/brain/tools/ToolGroups.kt` (agregar `val needsVision: Boolean = false` a `ToolGroup`)
+- Modify: `brain/src/main/kotlin/com/controlxia/brain/tools/Permissions.kt` (`SCREEN_READ` e `INPUT_CONTROL` pasan a `PermissionPolicy.ALLOW` por defecto; `SENSITIVE` sigue en `ASK`)
+- Test: `windows/src/test/kotlin/com/controlxia/windows/ComputerToolTest.kt`
+
+**Interfaces:**
+- Consumes: `ScreenShooter`, `CoordinateMode` (Task A3), `CursorAnimator` (Task A2), `ScreenControl.isSensitiveLabel`.
+- Produces:
+  - `enum class MouseButton { LEFT, RIGHT, MIDDLE }`
+  - `interface InputDriver { fun position(): Point; fun move(p: Point); fun press(b: MouseButton); fun release(b: MouseButton); fun click(b: MouseButton, count: Int); fun wheel(notches: Int, horizontal: Boolean); fun type(text: String); fun keys(codes: List<Int>); fun keyDown(code: Int); fun keyUp(code: Int) }` — `keys` aprieta en orden y suelta al revés; `wheel` positivo = abajo/derecha; horizontal = Shift + rueda.
+  - `class RobotInputDriver(robot: () -> Robot) : InputDriver`.
+  - `class ComputerTool(shooter: ScreenShooter, input: InputDriver, animator: CursorAnimator, mode: () -> CoordinateMode, live: Boolean = false, withMarks: () -> Boolean = { true }, onAct: (physX: Int, physY: Int) -> Unit = { _, _ -> }, settleMs: Long = 400) : Tool` — nombre `computer`.
+  - Parámetros (todos opcionales menos `action`): `action` (enum: `screenshot`, `zoom`, `click`, `double_click`, `triple_click`, `right_click`, `middle_click`, `mouse_down`, `mouse_up`, `move`, `drag`, `scroll`, `type`, `key`, `key_down`, `key_up`, `wait`; en `live = true` sin `screenshot` ni `zoom`), `x`, `y`, `element` (número de la marca), `end_x`, `end_y`, `path` (texto `"x1,y1 x2,y2 …"`, máx. 200 puntos), `text`, `press_enter` (bool), `keys` (texto `"ctrl+shift+s"`; en `key_down`/`key_up`, una sola tecla), `direction` (`up|down|left|right`), `amount` (1–30, defecto 5), `seconds` (0.1–5, defecto 1), `intent` (texto corto que se muestra como progreso).
+  - Descripción del tool (fija, según `mode`): `NORMALIZED_1000` → "x e y van de 0 a 999 sobre la última captura"; `PIXELS` → "x e y son píxeles de la última captura"; siempre: "si la captura tiene marcas numeradas, usá element en vez de coordenadas".
+  - Comportamiento: las coordenadas se convierten con `shooter.toScreen` (si no hay captura todavía, saca una primero); `element` usa `shooter.elementCenter` de la marca con ese número de `shooter.last.marks` (error si no existe); el mouse siempre llega con `animator.moveTo`; `onAct` recibe el punto físico antes de clics y arrastres; `drag` = mover al primer punto, `press(LEFT)`, mover por cada punto, `release(LEFT)` (con `end_x`/`end_y` es un camino de dos puntos); `type` con `press_enter` agrega `keys([VK_ENTER])`; `wait` usa `delay`.
+  - Resultado: texto `"Hecho: <acción> …"` (+ `intent`); fuera de `live`, después de `settleMs` adjunta una captura nueva (`shoot(mode(), withMarks())`) como `image` y la lista de marcas (`"12 botón «Enviar»"`, máx. 60 líneas). `screenshot` devuelve lo mismo sin actuar; `zoom` usa `x`,`y`,`end_x`,`end_y` y devuelve la imagen del recorte con el texto "Las coordenadas siguen siendo las de la captura completa.".
+  - `categoryFor(args)`: `screenshot`/`zoom` → `SCREEN_READ`; `wait` → `INFO`; cualquier acción cuyo destino (por `element` o por el punto dentro de una marca de `shooter.last`) tenga etiqueta sensible (`ScreenControl.isSensitiveLabel`) → `SENSITIVE`; el resto → `INPUT_CONTROL`.
+
+- [ ] **Step 1: Write the failing test**
+
+```kotlin
+class ComputerToolTest {
+    private class FakeInput : InputDriver {
+        val log = mutableListOf<String>(); var pos = Point(0, 0)
+        override fun position() = pos
+        override fun move(p: Point) { pos = p; log += "move ${p.x},${p.y}" }
+        override fun press(b: MouseButton) { log += "press $b" }
+        override fun release(b: MouseButton) { log += "release $b" }
+        override fun click(b: MouseButton, count: Int) { log += "click $b $count" }
+        override fun wheel(notches: Int, horizontal: Boolean) { log += "wheel $notches $horizontal" }
+        override fun type(text: String) { log += "type $text" }
+        override fun keys(codes: List<Int>) { log += "keys $codes" }
+        override fun keyDown(code: Int) { log += "down $code" }
+        override fun keyUp(code: Int) { log += "up $code" }
+    }
+    private val input = FakeInput()
+    private val send = ScreenElement(12, "Enviar", "botón", 900, 500, 100, 40)
+    private val save = ScreenElement(3, "Guardar", "botón", 100, 100, 80, 30)
+    private val shooter = ScreenShooter({ BufferedImage(1920, 1080, BufferedImage.TYPE_INT_RGB) }, { Rectangle(0, 0, 1920, 1080) }, { listOf(send, save) }, { 1.0 })
+    private fun computer(live: Boolean = false) = ComputerTool(shooter, input, CursorAnimator(input::move, input::position) { MouseSpeed.INSTANT },
+        { CoordinateMode.NORMALIZED_1000 }, live = live, settleMs = 0)
+    private fun args(vararg p: Pair<String, Any>) = buildJsonObject { p.forEach { (k, v) -> when (v) { is Int -> put(k, v); is Boolean -> put(k, v); else -> put(k, v.toString()) } } }
+    private suspend fun ComputerTool.shot() = run(args("action" to "screenshot"))
+
+    @Test fun `screenshot returns an image and lists the marks`() = runTest {
+        val r = computer().shot(); assertNotNull(r.image); assertTrue(r.text.contains("12 botón «Enviar»"))
+    }
+    @Test fun `click with normalized coordinates`() = runTest {
+        val c = computer(); c.shot(); c.run(args("action" to "click", "x" to 500, "y" to 500))
+        assertEquals(listOf("move 960,540", "click LEFT 1"), input.log.takeLast(2))
+    }
+    @Test fun `click by element uses its center`() = runTest {
+        val c = computer(); c.shot(); c.run(args("action" to "click", "element" to 3))
+        assertEquals("move 140,115", input.log[input.log.size - 2])
+        assertTrue(c.run(args("action" to "click", "element" to 99)).isError)
+    }
+    @Test fun `double and right click`() = runTest {
+        val c = computer(); c.shot()
+        c.run(args("action" to "double_click", "x" to 10, "y" to 10)); c.run(args("action" to "right_click", "x" to 10, "y" to 10))
+        assertTrue("click LEFT 2" in input.log && "click RIGHT 1" in input.log)
+    }
+    @Test fun `drag along a path draws`() = runTest {
+        val c = computer(); c.shot(); input.log.clear()
+        c.run(args("action" to "drag", "path" to "0,0 500,0 500,500"))
+        assertEquals(listOf("move 0,0", "press LEFT", "move 960,0", "move 960,540", "release LEFT"), input.log)
+    }
+    @Test fun `keys and typing`() = runTest {
+        val c = computer(); c.shot()
+        c.run(args("action" to "key", "keys" to "ctrl+shift+s")); assertEquals("keys [17, 16, 83]", input.log.last())
+        c.run(args("action" to "type", "text" to "hola", "press_enter" to true)); assertEquals(listOf("type hola", "keys [10]"), input.log.takeLast(2))
+        assertTrue(c.run(args("action" to "key", "keys" to "nada+x")).isError)
+    }
+    @Test fun `scroll at a point`() = runTest {
+        val c = computer(); c.shot()
+        c.run(args("action" to "scroll", "x" to 500, "y" to 500, "direction" to "down", "amount" to 3))
+        assertEquals(listOf("move 960,540", "wheel 3 false"), input.log.takeLast(2))
+        c.run(args("action" to "scroll", "x" to 500, "y" to 500, "direction" to "left", "amount" to 3)); assertEquals("wheel -3 true", input.log.last())
+    }
+    @Test fun `sensitive targets ask`() = runTest {
+        val c = computer(); c.shot()
+        assertEquals(ActionCategory.SENSITIVE, c.categoryFor(args("action" to "click", "element" to 12)))
+        assertEquals(ActionCategory.SENSITIVE, c.categoryFor(args("action" to "click", "x" to 495, "y" to 480)))   // cae dentro de «Enviar»
+        assertEquals(ActionCategory.INPUT_CONTROL, c.categoryFor(args("action" to "click", "x" to 100, "y" to 100)))
+        assertEquals(ActionCategory.SCREEN_READ, c.categoryFor(args("action" to "screenshot")))
+        assertEquals(ActionCategory.INFO, c.categoryFor(args("action" to "wait")))
+    }
+    @Test fun `fresh screenshot after acting except in live mode`() = runTest {
+        val c = computer(); c.shot(); assertNotNull(c.run(args("action" to "click", "x" to 1, "y" to 1)).image)
+        val live = computer(live = true)
+        assertNull(live.run(args("action" to "click", "x" to 1, "y" to 1)).image)
+        assertFalse(live.spec.parameters.toString().contains("\"screenshot\""))
+    }
+    @Test fun `out of range coordinates are clamped`() = runTest {
+        val c = computer(); c.shot(); c.run(args("action" to "click", "x" to 1_500, "y" to -20))
+        assertEquals("move 1918,0", input.log[input.log.size - 2])
+    }
+}
+```
+
+- [ ] **Step 2: Run** `./gradlew :windows:test --tests "com.controlxia.windows.ComputerToolTest"` → Expected: FAIL (`Unresolved reference: ComputerTool`).
+- [ ] **Step 3: Implement** `InputDriver`, `RobotInputDriver`, `ComputerTool`. `WindowsToolset` pasa a recibir `mouseSpeed: () -> MouseSpeed` y `coordinateMode: () -> CoordinateMode` y expone `val input: InputDriver`, `val animator: CursorAnimator`, `val shooter: ScreenShooter`, `val computer: ComputerTool` (el controller pasa `{ settings.current.mouseSpeed }` y el modo según el proveedor de pantalla, ver abajo). Reemplazar en `WindowsToolset` el grupo `pantalla` por `ToolGroup("pantalla", "ver la pantalla y usar mouse y teclado como una persona: clics, arrastrar, dibujar, atajos y juegos", listOf("pantalla", "mira", "ves", "mouse", "raton", "clic", "arrastra", "dibuja", "pinta", "juga", "flecha", "tecla", "teclado", "atajo", "scroll"), pick("computer", "type_text", "press_keys"), needsVision = true)` (sin visión, `pick` deja afuera a `computer` y el grupo queda con `type_text` y `press_keys`); `mode` = `NORMALIZED_1000` si el proveedor que va a usar la pantalla es Gemini, si no `PIXELS`. Ajustar tests existentes que asuman `ASK` por defecto en `SCREEN_READ`/`INPUT_CONTROL`.
+- [ ] **Step 4: Run** `./gradlew :brain:test :windows:test :desktop:compileKotlin` → Expected: PASS / BUILD SUCCESSFUL.
+- [ ] **Step 5: Commit**
+
+```bash
+git add brain/src windows/src
+git commit -m "Add the computer tool: clicks, drags, scroll, keys and screenshots with marks"
+```
+
+---
+
+### Task A5: Agente que sigue trabajando y acepta correcciones
+
+**Files:**
+- Modify: `brain/src/main/kotlin/com/controlxia/brain/agent/Assistant.kt`
+- Modify: `brain/src/main/kotlin/com/controlxia/brain/agent/ConversationMemory.kt`
+- Test: `brain/src/test/kotlin/com/controlxia/brain/TaskAgentTest.kt`
+
+**Interfaces:**
+- Consumes: `ToolGate` (Task A1), `ToolGroup.needsVision` (Task A4).
+- Produces:
+  - `Assistant(..., screenConfigs: () -> List<LlmConfig> = { emptyList() }, longTaskTools: Set<String> = setOf("computer", "do_steps"), maxTaskSteps: Int = 60)`.
+  - `fun Assistant.steer(text: String): Boolean` — si hay un `process` en curso, encola el texto y devuelve `true`; si no, `false`. Al empezar cada paso, lo encolado se agrega a la memoria como mensaje `USER` con el texto `"El usuario agrega mientras trabajás: «<texto>»"` y se avisa por `onProgress("Entendido: <texto>")`.
+  - `fun ConversationMemory.history(maxImages: Int = 3): List<ChatMessage>` — conserva solo las últimas `maxImages` imágenes de todo el historial; en los mensajes más viejos se sacan las imágenes y se agrega al contenido `" (captura anterior omitida)"`.
+  - Presupuesto de pasos: `maxSteps` (15) como hoy; si en el pedido ya se usó alguna tool de `longTaskTools`, el límite pasa a `maxTaskSteps`.
+  - Modelo para la pantalla: en cada paso, si hay activo un grupo con `needsVision = true` y `screenConfigs()` no está vacío, ese paso usa `screenConfigs()` en vez de `llmConfigs()` (con su mismo esquema de respaldo).
+
+- [ ] **Step 1: Write the failing test** (mismos `Scripted`, `call` y `text` que `RouterTest`, más un `Scripted` que guarda los mensajes recibidos)
+
+```kotlin
+class TaskAgentTest {
+    private class Recording(vararg r: LlmResponse) : LlmProvider {
+        val queue = ArrayDeque(r.toList()); val seen = mutableListOf<List<ChatMessage>>()
+        override suspend fun complete(messages: List<ChatMessage>, tools: List<ToolSpec>): LlmResponse { seen += messages; return queue.removeFirst() }
+    }
+    private fun call(name: String, n: Int = 0): LlmResponse {
+        val c = ToolCall("id_${name}_$n", name, buildJsonObject { put("n", n) })
+        return LlmResponse("", listOf(c), ChatMessage(ChatRole.ASSISTANT, "", toolCalls = listOf(c)))
+    }
+    private fun text(t: String) = LlmResponse(t, emptyList(), ChatMessage(ChatRole.ASSISTANT, t))
+    private val img = ImageData("AAAA", "image/jpeg")
+    private lateinit var agent: Assistant
+    private fun agent(groups: List<ToolGroup>, byModel: Map<String, LlmProvider>, screen: Boolean = false) = Assistant(
+        llmConfigs = { listOf(LlmConfig(LlmProviderType.OLLAMA, "", "main")) },
+        tools = { emptyList() }, permissions = { PermissionPolicy.ALLOW }, confirmer = { true }, systemPrompt = { "s" },
+        providerFactory = { byModel.getValue(it.model) }, toolGroups = { groups },
+        screenConfigs = { if (screen) listOf(LlmConfig(LlmProviderType.GEMINI, "k", "vision")) else emptyList() },
+    ).also { agent = it }
+
+    @Test fun `steer adds the user's words between steps`() = runTest {
+        val tap = tool("computer", "x", ActionCategory.INPUT_CONTROL) { agent.steer("agregá los números más rápido"); ToolResult("ok") }
+        val p = Recording(call("computer"), text("Listo"))
+        agent(listOf(ToolGroup("pantalla", "p", emptyList(), listOf(tap), alwaysOn = true)), mapOf("main" to p)).process("dibujá un reloj")
+        assertTrue(p.seen[1].any { it.role == ChatRole.USER && it.content.contains("«agregá los números más rápido»") })
+    }
+    @Test fun `steer is refused when idle`() {
+        agent(emptyList(), emptyMap()); assertFalse(agent.steer("hola"))
+    }
+    @Test fun `only the last three screenshots stay in context`() = runTest {
+        val shot = tool("computer", "x", ActionCategory.SCREEN_READ) { ToolResult("captura", image = img) }
+        val p = Recording(*(0 until 5).map { call("computer", it) }.toTypedArray(), text("Listo"))
+        agent(listOf(ToolGroup("pantalla", "p", emptyList(), listOf(shot), alwaysOn = true)), mapOf("main" to p)).process("mirá")
+        val last = p.seen.last()
+        assertEquals(3, last.sumOf { it.images.size })
+        assertEquals(2, last.count { it.content.endsWith("(captura anterior omitida)") })
+    }
+    @Test fun `screen tasks get a bigger step budget`() = runTest {
+        val act = tool("computer", "x", ActionCategory.INPUT_CONTROL) { ToolResult("ok") }
+        val p = Recording(*(0 until 20).map { call("computer", it) }.toTypedArray(), text("Listo, dibujé el reloj."))
+        val reply = agent(listOf(ToolGroup("pantalla", "p", emptyList(), listOf(act), alwaysOn = true)), mapOf("main" to p)).process("dibujá un reloj")
+        assertEquals("Listo, dibujé el reloj.", reply.spoken)
+    }
+    @Test fun `screen model is used when the vision group is active`() = runTest {
+        val main = Recording(text("Son las 10")); val vision = Recording(text("Listo"))
+        val groups = listOf(
+            ToolGroup("basico", "b", emptyList(), listOf(tool("get_time", "h", ActionCategory.INFO) { ToolResult("10") }), alwaysOn = true),
+            ToolGroup("pantalla", "p", listOf("dibuja"), listOf(tool("computer", "x", ActionCategory.INPUT_CONTROL) { ToolResult("ok") }), needsVision = true),
+        )
+        val a = agent(groups, mapOf("main" to main, "vision" to vision), screen = true)
+        a.process("dibujá un círculo"); assertEquals(1, vision.seen.size); assertEquals(0, main.seen.size)
+        a.process("qué hora es"); assertEquals(1, main.seen.size)
+    }
+}
+```
+
+Nota: en el último test el segundo pedido no debe activar `pantalla` por "grupos recientes"; si `recentGroups` lo mantiene, el test usa un `agent(...)` nuevo para el segundo pedido.
+
+- [ ] **Step 2: Run** `./gradlew :brain:test --tests "com.controlxia.brain.TaskAgentTest"` → Expected: FAIL (`Unresolved reference: steer`).
+- [ ] **Step 3: Implement** `steer` (un `Channel<String>(UNLIMITED)` que se vacía al empezar cada paso; `steer` devuelve `false` si no hay `process` corriendo), `history(maxImages)`, el presupuesto largo y `screenConfigs`.
+- [ ] **Step 4: Run** `./gradlew :brain:test` → Expected: PASS (los tests viejos no cambian).
+- [ ] **Step 5: Commit**
+
+```bash
+git add brain/src
+git commit -m "Let the agent take corrections mid-task, keep few screenshots and run longer screen tasks"
+```
+
+---
+
+### Task A6: Prioridad del usuario y Esc Esc
+
+**Files:**
+- Create: `windows/src/main/kotlin/com/controlxia/windows/input/UserActivity.kt`
+- Create: `windows/src/main/kotlin/com/controlxia/windows/input/InputHooks.kt`
+- Modify: `windows/src/main/kotlin/com/controlxia/windows/assistant/AssistantController.kt` (creación de `assistant` ~línea 165 y `handleCommand` ~511)
+- Test: `windows/src/test/kotlin/com/controlxia/windows/UserActivityTest.kt`
+
+**Interfaces:**
+- Consumes: `Assistant(beforeTool = ...)` (Task A1).
+- Produces:
+  - `class UserActivity(clock: () -> Long, var resumeAfterMs: Long = 2_000)` con `fun onUserInput()`, `val lastInputAt: Long` (0 si nunca), `fun isActive(): Boolean`, `suspend fun awaitIdle(maxWaitMs: Long = 60_000): Boolean` (sondea cada 100 ms con `delay`; `true` cuando está quieto, `false` al vencer).
+  - `class DoubleEscDetector(clock: () -> Long, windowMs: Long = 1_000) { fun onEsc(): Boolean }` — `true` en el segundo Esc dentro de la ventana; después se reinicia.
+  - `class InputHooks(onUserInput: () -> Unit, onEsc: () -> Unit) { fun start(); fun stop(); val isRunning: Boolean }` — `WH_MOUSE_LL` (14) y `WH_KEYBOARD_LL` (13) en un hilo propio con bucle `GetMessage`; ignora eventos con `LLMHF_INJECTED` (0x01) y `LLKHF_INJECTED` (0x10); solo informa "hubo actividad" y Esc (`VK_ESCAPE` = 0x1B, en key-down); `stop` manda `WM_QUIT` con `PostThreadMessage` y quita los hooks. Si `jna-platform` no trae `LowLevelMouseProc`/`MSLLHOOKSTRUCT`, definirlos en el mismo archivo. En no-Windows `start()` no hace nada.
+  - `val UI_CATEGORIES = setOf(ActionCategory.SCREEN_CONTROL, ActionCategory.INPUT_CONTROL)`.
+
+- [ ] **Step 1: Write the failing test**
+
+```kotlin
+class UserActivityTest {
+    @Test fun `active right after input and idle after resume delay`() {
+        var now = 1_000L
+        val a = UserActivity({ now }, resumeAfterMs = 2_000)
+        assertFalse(a.isActive()); a.onUserInput(); assertTrue(a.isActive())
+        now += 2_001; assertFalse(a.isActive())
+    }
+    @Test fun `awaitIdle waits until the user stops`() = runTest {
+        val a = UserActivity({ testScheduler.currentTime }, resumeAfterMs = 2_000)
+        a.onUserInput()
+        assertTrue(a.awaitIdle()); assertTrue(testScheduler.currentTime >= 2_000)
+    }
+    @Test fun `awaitIdle gives up after maxWait`() = runTest {
+        val a = UserActivity({ testScheduler.currentTime }, resumeAfterMs = 2_000)
+        val keepBusy = launch { while (true) { a.onUserInput(); delay(500) } }
+        assertFalse(a.awaitIdle(maxWaitMs = 5_000)); keepBusy.cancel()
+    }
+    @Test fun `double esc within one second`() {
+        var now = 0L
+        val d = DoubleEscDetector({ now })
+        assertFalse(d.onEsc()); now = 900; assertTrue(d.onEsc())
+        now = 1_000; assertFalse(d.onEsc()); now = 2_500; assertFalse(d.onEsc())
+    }
+}
+```
+
+- [ ] **Step 2: Run** `./gradlew :windows:test --tests "com.controlxia.windows.UserActivityTest"` → Expected: FAIL (`Unresolved reference: UserActivity`).
+- [ ] **Step 3: Implement** `UserActivity`, `DoubleEscDetector`, `InputHooks`.
+- [ ] **Step 4: Wire into `AssistantController`**
+  - `val activity = UserActivity(System::currentTimeMillis)`, `private val escs = DoubleEscDetector(System::currentTimeMillis)`, `private val hooks = InputHooks(onUserInput = activity::onUserInput, onEsc = { if (escs.onEsc()) dismiss() })`.
+  - `Assistant(..., beforeTool = { tool, call -> if (tool.categoryFor(call.arguments) in UI_CATEGORIES && !activity.awaitIdle()) "No lo hice: el usuario siguió usando la PC más de un minuto." else null })`. Mientras espera, `_ui.status = "Espero a que termines…"`.
+  - En `handleCommand`: `hooks.start()` antes de `assistant.process` y `hooks.stop()` en `finally`.
+  - `activity.resumeAfterMs` sale de `settings.current.live.resumeAfterMs` cuando exista (Task C1); hasta entonces 2000.
+- [ ] **Step 5: Run** `./gradlew :windows:test :desktop:compileKotlin` → Expected: PASS / BUILD SUCCESSFUL.
+- [ ] **Step 6: Commit**
+
+```bash
+git add windows/src
+git commit -m "Pause UI actions while the user is using the PC; Esc twice cancels"
+```
+
+---
+
+### Task A7: Pedir por voz o por escrito mientras el agente trabaja
+
+**Files:**
+- Modify: `windows/src/main/kotlin/com/controlxia/windows/assistant/AssistantController.kt` (`activate` ~395, `submitText` ~417, `handleCommand` ~511, `systemPrompt` ~676, `toolGroups` ~279)
+- Modify: `windows/src/main/kotlin/com/controlxia/windows/voice/SpeechText.kt` (agregar `isStopPhrase`)
+- Modify: `windows/src/main/kotlin/com/controlxia/windows/config/AppSettings.kt` y `LlmConfigResolver.kt` (modelo para la pantalla)
+- Modify: `desktop/src/main/kotlin/com/controlxia/desktop/ui/SettingsSections.kt` (sección LLM: "Modelo para controlar la pantalla (opcional)"), `Overlay.kt` (la caja de texto queda visible mientras hay una tarea)
+- Test: `windows/src/test/kotlin/com/controlxia/windows/SteeringTest.kt`
+
+**Interfaces:**
+- Consumes: `Assistant.steer`, `screenConfigs` (Task A5), `ComputerTool` (Task A4), `ScreenShooter` (Task A3).
+- Produces:
+  - `fun isStopPhrase(text: String): Boolean` — `true` solo si todo lo dicho (normalizado, sin el nombre del agente) es una orden de parar: `^(?:(?:para|pare|basta|cancela|detenete|frena|stop)(?:\s+(?:todo|ya|eso|por favor))?\s*)+$`.
+  - `LlmPreferences.screenProvider: LlmProviderType? = null`, `LlmPreferences.screenModel: String = ""`; `LlmConfigResolver.screenChain(): List<LlmConfig>` (vacía si no está configurado o falta la clave).
+  - `AssistantController`: `private var taskJob: Job?` separado de `sessionJob`; `val taskRunning: Boolean`.
+  - Comportamiento:
+    - `handleCommand` corre `assistant.process` dentro de `taskJob`; mientras corre, el overlay muestra cada progreso como línea de estado y la caja de texto.
+    - `activate()` (palabra de activación o atajo) con una tarea en curso **no la cancela**: escucha una frase y la manda a `routeWhileBusy(text)`.
+    - `submitText(text)` con una tarea en curso también va a `routeWhileBusy(text)`.
+    - `routeWhileBusy(text)`: si `isStopPhrase(text)` → cancela `taskJob` y dice "Listo, paré."; si no, `assistant.steer(text)`; si devuelve `false` (justo terminó), se procesa como pedido nuevo.
+    - El agente usa `screenConfigs = { llm.screenChain() }`; el grupo `pantalla` se ofrece si el modelo principal ve imágenes **o** si hay modelo para la pantalla.
+    - Sin ningún modelo con visión, `systemPrompt` suma: "No ves la pantalla: usá screen_read y screen_tap. Si te piden dibujar, jugar o tocar algo sin nombre, explicá que hace falta un modelo con visión en Configuración → LLM → Modelo para controlar la pantalla."
+    - Aviso de una sola vez: `AppSettings.agentIntroShown: Boolean = false`; la primera vez que `computer` llama a `onAct`, el controller muestra un `Notice` y dice "Voy a usar el mouse y el teclado; lo delicado te lo pregunto. Podés cambiarlo en Permisos." y guarda `agentIntroShown = true`.
+    - `systemPrompt` reemplaza el párrafo de `look_at_screen`/`mouse_click` por: "Para usar programas: si los botones tienen nombre, preferí screen_read y screen_tap, que son más rápidos y exactos. Para dibujar, arrastrar, jugar o tocar cosas sin nombre, usá computer: mirá la captura, usá element si hay una marca con número o coordenadas x,y. Después de cada acción recibís una captura nueva. Seguí hasta terminar toda la tarea sin pedir permiso para cada paso. Si el usuario agrega algo mientras trabajás, tenelo en cuenta desde el paso siguiente."
+
+- [ ] **Step 1: Write the failing test**
+
+```kotlin
+class SteeringTest {
+    @Test fun `stop phrases`() {
+        listOf("pará", "Pará, pará", "basta", "cancelá todo", "detenete por favor", "frená ya", "stop").forEach { assertTrue(isStopPhrase(it), it) }
+        listOf("pará de usar negrita", "basta de rojo, usá azul", "cancelá la suscripción en la página", "agregá los números").forEach { assertFalse(isStopPhrase(it), it) }
+    }
+    @Test fun `screen chain needs a configured model with key`() {
+        val settings = SettingsRepository(createTempFile().toFile())
+        val secrets = object : SecretStore { val m = mutableMapOf<String, String>(); override fun get(key: String) = m[key].orEmpty(); override fun set(key: String, value: String) { m[key] = value } }
+        val r = LlmConfigResolver(settings, secrets)
+        assertTrue(r.screenChain().isEmpty())
+        settings.update { it.copy(llm = it.llm.copy(screenProvider = LlmProviderType.GEMINI, screenModel = "gemini-3.8-flash")) }
+        assertTrue(r.screenChain().isEmpty())
+        secrets.set(SecretStore.llmKey(LlmProviderType.GEMINI), "k")
+        assertEquals("gemini-3.8-flash", r.screenChain().single().model)
+    }
+}
+```
+
+- [ ] **Step 2: Run** `./gradlew :windows:test --tests "com.controlxia.windows.SteeringTest"` → Expected: FAIL (`Unresolved reference: isStopPhrase`).
+- [ ] **Step 3: Implement** `isStopPhrase`, `screenProvider`/`screenModel`/`screenChain`, los cambios de `AssistantController`, el selector en la sección LLM (proveedor + modelo, con sugerencias de modelos con visión) y la caja de texto del overlay.
+- [ ] **Step 4: Run** `./gradlew :brain:test :windows:test :desktop:compileKotlin` → Expected: PASS / BUILD SUCCESSFUL.
+- [ ] **Step 5: Commit**
+
+```bash
+git add windows/src desktop/src
+git commit -m "Keep tasks running while the user adds instructions by voice or text"
+```
+
+---
+
+### Task A8: `do_steps` y qué cambió en pantalla
+
+**Files:**
+- Create: `windows/src/main/kotlin/com/controlxia/windows/actions/SceneDiff.kt`
+- Create: `windows/src/main/kotlin/com/controlxia/windows/actions/StepsTool.kt`
+- Modify: `brain/src/main/kotlin/com/controlxia/brain/tools/ToolArgs.kt` (agregar `objectArray`)
+- Modify: `windows/src/main/kotlin/com/controlxia/windows/actions/WindowsToolset.kt` (grupo `programa`), `AssistantController.kt` (`systemPrompt`)
+- Test: `windows/src/test/kotlin/com/controlxia/windows/StepsTest.kt`
+
+**Interfaces:**
+- Consumes: `ToolGate.run` (Task A1), `ScreenSnapshot`.
+- Produces:
+  - `SchemaBuilder.objectArray(name: String, description: String, required: Boolean = false, items: SchemaBuilder.() -> Unit)`.
+  - `object SceneDiff { fun between(before: ScreenSnapshot?, after: ScreenSnapshot?): String }`.
+  - `class StepsTool(byName: (String) -> Tool?, gate: () -> ToolGate, snapshot: suspend () -> ScreenSnapshot?) : Tool` con nombre `do_steps`, categoría `SCREEN_CONTROL`, parámetro `steps` (array de objetos con campos planos `tool` (enum de `STEP_TOOLS` + `"wait"`), `number`, `label`, `text`, `submit`, `keys`, `action`, `name`, `app_name`, `ms`, y los de `computer`: `element`, `x`, `y`, `end_x`, `end_y`, `path`, `direction`, `amount`, `press_enter`, `seconds`). Cada paso arma sus argumentos con los campos presentes menos `tool`.
+  - `StepsTool.STEP_TOOLS = setOf("screen_tap", "screen_type", "app_command", "press_keys", "type_text", "computer", "switch_to_window", "open_app", "window_action")` (dentro de `do_steps`, `computer` con `action: screenshot` o `zoom` se rechaza: no tiene sentido mirar en el medio de una tanda), `MAX_STEPS = 12`, `MAX_WAIT_MS = 3000`.
+
+Reglas de `SceneDiff.between`: si cambió el proceso o el título → `"Ahora la ventana activa es «<title>» (<process>)."`; si no, `"Apareció: «A» (botón 12), …"` (hasta 8, comparando por nombre+tipo) y `"Ya no está: «B», …"` (hasta 5); sin cambios → `"La pantalla no cambió."`; `after == null` → `""`.
+
+- [ ] **Step 1: Write the failing test**
+
+```kotlin
+class StepsTest {
+    private fun snap(title: String, vararg names: String) =
+        ScreenSnapshot("word", title, names.mapIndexed { i, n -> ScreenElement(i + 1, n, "botón", 0, 0, 1, 1) })
+    private val log = mutableListOf<String>()
+    private fun fake(name: String, cat: ActionCategory = ActionCategory.SCREEN_CONTROL, fail: Boolean = false) =
+        tool(name, "x", cat) { args -> log += "$name $args"; ToolResult(if (fail) "falló" else "ok", isError = fail) }
+    private val tools = listOf(fake("screen_tap"), fake("type_text"), fake("press_keys", fail = true)).associateBy { it.spec.name }
+    private fun steps(json: String) = buildJsonObject { put("steps", Json.parseToJsonElement(json)) }
+    private fun stepsTool(policy: PermissionPolicy = PermissionPolicy.ALLOW) =
+        StepsTool({ tools[it] }, { ToolGate({ policy }, { true }) }, { snap("Doc1", "Guardar") })
+
+    @Test fun `scene diff`() {
+        assertEquals("Ahora la ventana activa es «Guardar como» (word).", SceneDiff.between(snap("Doc1"), snap("Guardar como")))
+        assertTrue(SceneDiff.between(snap("D", "A"), snap("D", "A", "B")).contains("Apareció: «B»"))
+        assertTrue(SceneDiff.between(snap("D", "A"), snap("D")).contains("Ya no está: «A»"))
+        assertEquals("La pantalla no cambió.", SceneDiff.between(snap("D", "A"), snap("D", "A")))
+    }
+    @Test fun `runs steps in order with flat arguments`() = runTest {
+        val r = stepsTool().run(steps("""[{"tool":"screen_tap","number":3},{"tool":"wait","ms":10},{"tool":"type_text","text":"hola"}]"""))
+        assertFalse(r.isError)
+        assertEquals(listOf("""screen_tap {"number":3}""", """type_text {"text":"hola"}"""), log)
+    }
+    @Test fun `stops at first failure and says which step`() = runTest {
+        val r = stepsTool().run(steps("""[{"tool":"screen_tap","number":1},{"tool":"press_keys","keys":"ctrl+s"},{"tool":"type_text","text":"x"}]"""))
+        assertTrue(r.isError); assertTrue(r.text.contains("Paso 2")); assertEquals(2, log.size)
+    }
+    @Test fun `rejects tools outside the list and too many steps`() = runTest {
+        assertTrue(stepsTool().run(steps("""[{"tool":"power_off"}]""")).isError)
+        val many = (1..13).joinToString(",", "[", "]") { """{"tool":"screen_tap","number":1}""" }
+        assertTrue(stepsTool().run(steps(many)).isError); assertTrue(log.isEmpty())
+    }
+    @Test fun `each step goes through the gate`() = runTest {
+        val r = stepsTool(PermissionPolicy.BLOCK).run(steps("""[{"tool":"screen_tap","number":1}]"""))
+        assertTrue(r.isError); assertTrue(log.isEmpty())
+    }
+}
+```
+
+- [ ] **Step 2: Run test to verify it fails**
+
+Run: `./gradlew :windows:test --tests "com.controlxia.windows.StepsTest"`
+Expected: FAIL, `Unresolved reference: StepsTool`.
+
+- [ ] **Step 3: Implement `SceneDiff`, `StepsTool`, `objectArray`**
+
+`StepsTool.run`: valida todo antes de ejecutar nada; toma `snapshot()` antes y después; `wait` usa `delay(ms.coerceIn(0, MAX_WAIT_MS))`; el texto final es `"Hecho: 1) screen_tap … 2) …"` + `SceneDiff.between(antes, después)`. En `AssistantController`: agregar `StepsTool({ name -> toolGroups().flatMap { it.tools }.firstOrNull { it.spec.name == name } }, { assistant.gate }, { runCatching { toolset.control.read() }.getOrNull() })` al grupo `programa`, y en `systemPrompt`: "Para varias acciones seguidas en el mismo programa usá do_steps en una sola llamada."
+
+- [ ] **Step 4: Run tests**
+
+Run: `./gradlew :brain:test :windows:test`
+Expected: PASS.
+
+- [ ] **Step 5: Commit**
+
+```bash
+git add brain/src windows/src
+git commit -m "Add do_steps batch tool and scene diff"
+```
+
+**Fin de la Fase A:** compilar el portable (`./gradlew :desktop:portableWindowsZip -PtargetOs=windows`) y probar en Windows, por voz y por escrito: "abrí el Paint y dibujá un reloj con los números", y mientras dibuja decir "hacé los números más grandes"; "jugá al 2048 en el navegador"; mover el mouse a mitad de una acción (tiene que esperar) y Esc Esc (tiene que parar).
+
+---
+
+# Fase B — Pizarra
+
+### Task B1: Pizarra (estado, colores y tools)
 
 **Files:**
 - Create: `windows/src/main/kotlin/com/controlxia/windows/overlay/OverlayBoard.kt`
@@ -286,22 +822,21 @@ git commit -m "Add overlay board state, colors and overlay tools"
 
 ---
 
-### Task A3: Pizarra en pantalla y en el asistente normal
+### Task B2: Pizarra en pantalla y en el asistente normal
 
 **Files:**
 - Create: `desktop/src/main/kotlin/com/controlxia/desktop/ui/ClickThrough.kt` (mover `makeClickThrough` y las constantes `WS_EX_*` desde `NumbersOverlay.kt`)
 - Create: `desktop/src/main/kotlin/com/controlxia/desktop/ui/BoardOverlay.kt`
 - Modify: `desktop/src/main/kotlin/com/controlxia/desktop/ui/NumbersOverlay.kt`, `desktop/src/main/kotlin/com/controlxia/desktop/Main.kt`
-- Modify: `windows/src/main/kotlin/com/controlxia/windows/actions/WindowsToolset.kt`, `ScreenControl.kt`, `InputTools.kt`, `ScreenTools.kt`
-- Modify: `windows/src/main/kotlin/com/controlxia/windows/assistant/AssistantController.kt` (`toolGroups()` ~línea 279, `systemPrompt` ~676)
+- Modify: `windows/src/main/kotlin/com/controlxia/windows/actions/WindowsToolset.kt`, `ScreenControl.kt`
+- Modify: `windows/src/main/kotlin/com/controlxia/windows/assistant/AssistantController.kt` (`toolGroups()`, `systemPrompt`)
 
 **Interfaces:**
-- Consumes: `OverlayBoard`, `BoardState`, `boardTools`, `OverlayStyle.argb()` (Task A2).
+- Consumes: `OverlayBoard`, `BoardState`, `boardTools`, `OverlayStyle.argb()` (Task B1); `ScreenShooter.toPhysical` (Task A3); `ComputerTool(onAct = …)` y `WindowsToolset.shooter` (Task A4).
 - Produces:
   - `internal fun makeClickThrough(window: java.awt.Window)` en `ClickThrough.kt`.
   - `@Composable fun BoardOverlay(state: BoardState, style: OverlayStyle)`.
-  - `WindowsToolset(shell, scope, timers, onAct: (x: Int, y: Int) -> Unit = { _, _ -> })`: `ScreenControl` llama `onAct` con el centro físico del elemento justo antes de tocar/escribir; `InputTools` lo llama antes de `mouse_click` (convirtiendo a físico con la escala).
-  - `ScreenCapture.toPhysical(x: Int, y: Int): Point` = `toScreen(x, y)` multiplicado por la escala DPI del monitor principal.
+  - `WindowsToolset(..., onAct: (x: Int, y: Int) -> Unit = { _, _ -> })`: `ScreenControl` llama `onAct` con el centro físico del elemento justo antes de tocar/escribir, y `WindowsToolset` se lo pasa también a `ComputerTool(onAct = …)` (que ya lo llama antes de clics y arrastres).
   - `AssistantController.board: OverlayBoard` (público) y grupo de tools `"pizarra"`.
 
 - [ ] **Step 1: Mover `makeClickThrough` a `ClickThrough.kt`** y verificar que `NumbersOverlay` sigue compilando.
@@ -312,7 +847,7 @@ Run: `./gradlew :desktop:compileKotlin` → Expected: BUILD SUCCESSFUL.
 
 - [ ] **Step 3: Wire it**
   - `Main.kt`: `val board by controller.board.state.collectAsState()` y `if (board.items.isNotEmpty()) BoardOverlay(board, s.overlay)`.
-  - `AssistantController`: `val board = OverlayBoard()`; un job que llama `board.prune()` cada 500 ms mientras haya ítems; `WindowsToolset(..., onAct = { x, y -> board.pulse(x, y) })`; en `toolGroups()` agregar `ToolGroup("pizarra", "mostrar tarjetas, listas y marcas sobre la pantalla para explicar o enseñar", listOf("mostrame", "mostra", "marca", "marcalas", "senala", "resalta", "ideas", "pasos", "lista", "tarjeta", "pizarra", "ensename", "explicame", "donde esta", "donde queda"), boardTools(board, { n -> toolset.control.elementByNumber(n) }, toolset.screen::toPhysical))`. (Hacer públicas `screen` y `control` en `WindowsToolset` si no lo son; agregar `ScreenControl.elementByNumber(number: Int): ScreenElement?`, que busca en el último snapshot leído.)
+  - `AssistantController`: `val board = OverlayBoard()`; un job que llama `board.prune()` cada 500 ms mientras haya ítems; `WindowsToolset(..., onAct = { x, y -> board.pulse(x, y) })`; en `toolGroups()` agregar `ToolGroup("pizarra", "mostrar tarjetas, listas y marcas sobre la pantalla para explicar o enseñar", listOf("mostrame", "mostra", "marca", "marcalas", "senala", "resalta", "ideas", "pasos", "lista", "tarjeta", "pizarra", "ensename", "explicame", "donde esta", "donde queda"), boardTools(board, { n -> toolset.shooter.last?.marks?.firstOrNull { it.number == n } ?: toolset.control.elementByNumber(n) }, toolset.shooter::toPhysical))`. (Hacer pública `control` en `WindowsToolset` si no lo es; agregar `ScreenControl.elementByNumber(number: Int): ScreenElement?`, que busca en el último snapshot leído.)
   - `systemPrompt`: agregar "Si te piden mostrar ideas o pasos en pantalla, usá overlay_card y tildá cada viñeta con overlay_check a medida que la hacés."
 
 - [ ] **Step 4: Verify**
@@ -327,203 +862,16 @@ git add desktop/src windows/src
 git commit -m "Show the overlay board on screen and offer it to the assistant"
 ```
 
----
-
-### Task A4: `do_steps` y qué cambió en pantalla
-
-**Files:**
-- Create: `windows/src/main/kotlin/com/controlxia/windows/actions/SceneDiff.kt`
-- Create: `windows/src/main/kotlin/com/controlxia/windows/actions/StepsTool.kt`
-- Modify: `brain/src/main/kotlin/com/controlxia/brain/tools/ToolArgs.kt` (agregar `objectArray`)
-- Modify: `windows/src/main/kotlin/com/controlxia/windows/actions/WindowsToolset.kt` (grupo `programa`), `AssistantController.kt` (`systemPrompt`)
-- Test: `windows/src/test/kotlin/com/controlxia/windows/StepsTest.kt`
-
-**Interfaces:**
-- Consumes: `ToolGate.run` (Task A1), `ScreenSnapshot`.
-- Produces:
-  - `SchemaBuilder.objectArray(name: String, description: String, required: Boolean = false, items: SchemaBuilder.() -> Unit)`.
-  - `object SceneDiff { fun between(before: ScreenSnapshot?, after: ScreenSnapshot?): String }`.
-  - `class StepsTool(byName: (String) -> Tool?, gate: () -> ToolGate, snapshot: suspend () -> ScreenSnapshot?) : Tool` con nombre `do_steps`, categoría `SCREEN_CONTROL`, parámetro `steps` (array de objetos con campos planos `tool` (enum de `STEP_TOOLS` + `"wait"`), `number`, `label`, `text`, `submit`, `keys`, `x`, `y`, `button`, `amount`, `action`, `name`, `app_name`, `ms`). Cada paso arma sus argumentos con los campos presentes menos `tool`.
-  - `StepsTool.STEP_TOOLS = setOf("screen_tap", "screen_type", "app_command", "press_keys", "type_text", "mouse_click", "mouse_move", "scroll", "switch_to_window", "open_app", "window_action")`, `MAX_STEPS = 12`, `MAX_WAIT_MS = 3000`.
-
-Reglas de `SceneDiff.between`: si cambió el proceso o el título → `"Ahora la ventana activa es «<title>» (<process>)."`; si no, `"Apareció: «A» (botón 12), …"` (hasta 8, comparando por nombre+tipo) y `"Ya no está: «B», …"` (hasta 5); sin cambios → `"La pantalla no cambió."`; `after == null` → `""`.
-
-- [ ] **Step 1: Write the failing test**
-
-```kotlin
-class StepsTest {
-    private fun snap(title: String, vararg names: String) =
-        ScreenSnapshot("word", title, names.mapIndexed { i, n -> ScreenElement(i + 1, n, "botón", 0, 0, 1, 1) })
-    private val log = mutableListOf<String>()
-    private fun fake(name: String, cat: ActionCategory = ActionCategory.SCREEN_CONTROL, fail: Boolean = false) =
-        tool(name, "x", cat) { args -> log += "$name $args"; ToolResult(if (fail) "falló" else "ok", isError = fail) }
-    private val tools = listOf(fake("screen_tap"), fake("type_text"), fake("press_keys", fail = true)).associateBy { it.spec.name }
-    private fun steps(json: String) = buildJsonObject { put("steps", Json.parseToJsonElement(json)) }
-    private fun stepsTool(policy: PermissionPolicy = PermissionPolicy.ALLOW) =
-        StepsTool({ tools[it] }, { ToolGate({ policy }, { true }) }, { snap("Doc1", "Guardar") })
-
-    @Test fun `scene diff`() {
-        assertEquals("Ahora la ventana activa es «Guardar como» (word).", SceneDiff.between(snap("Doc1"), snap("Guardar como")))
-        assertTrue(SceneDiff.between(snap("D", "A"), snap("D", "A", "B")).contains("Apareció: «B»"))
-        assertTrue(SceneDiff.between(snap("D", "A"), snap("D")).contains("Ya no está: «A»"))
-        assertEquals("La pantalla no cambió.", SceneDiff.between(snap("D", "A"), snap("D", "A")))
-    }
-    @Test fun `runs steps in order with flat arguments`() = runTest {
-        val r = stepsTool().run(steps("""[{"tool":"screen_tap","number":3},{"tool":"wait","ms":10},{"tool":"type_text","text":"hola"}]"""))
-        assertFalse(r.isError)
-        assertEquals(listOf("""screen_tap {"number":3}""", """type_text {"text":"hola"}"""), log)
-    }
-    @Test fun `stops at first failure and says which step`() = runTest {
-        val r = stepsTool().run(steps("""[{"tool":"screen_tap","number":1},{"tool":"press_keys","keys":"ctrl+s"},{"tool":"type_text","text":"x"}]"""))
-        assertTrue(r.isError); assertTrue(r.text.contains("Paso 2")); assertEquals(2, log.size)
-    }
-    @Test fun `rejects tools outside the list and too many steps`() = runTest {
-        assertTrue(stepsTool().run(steps("""[{"tool":"power_off"}]""")).isError)
-        val many = (1..13).joinToString(",", "[", "]") { """{"tool":"screen_tap","number":1}""" }
-        assertTrue(stepsTool().run(steps(many)).isError); assertTrue(log.isEmpty())
-    }
-    @Test fun `each step goes through the gate`() = runTest {
-        val r = stepsTool(PermissionPolicy.BLOCK).run(steps("""[{"tool":"screen_tap","number":1}]"""))
-        assertTrue(r.isError); assertTrue(log.isEmpty())
-    }
-}
-```
-
-- [ ] **Step 2: Run test to verify it fails**
-
-Run: `./gradlew :windows:test --tests "com.controlxia.windows.StepsTest"`
-Expected: FAIL, `Unresolved reference: StepsTool`.
-
-- [ ] **Step 3: Implement `SceneDiff`, `StepsTool`, `objectArray`**
-
-`StepsTool.run`: valida todo antes de ejecutar nada; toma `snapshot()` antes y después; `wait` usa `delay(ms.coerceIn(0, MAX_WAIT_MS))`; el texto final es `"Hecho: 1) screen_tap … 2) …"` + `SceneDiff.between(antes, después)`. En `AssistantController`: agregar `StepsTool({ name -> toolGroups().flatMap { it.tools }.firstOrNull { it.spec.name == name } }, { assistant.gate }, { runCatching { toolset.control.read() }.getOrNull() })` al grupo `programa`, y en `systemPrompt`: "Para varias acciones seguidas en el mismo programa usá do_steps en una sola llamada."
-
-- [ ] **Step 4: Run tests**
-
-Run: `./gradlew :brain:test :windows:test`
-Expected: PASS.
-
-- [ ] **Step 5: Commit**
-
-```bash
-git add brain/src windows/src
-git commit -m "Add do_steps batch tool and scene diff"
-```
+**Fin de la Fase B:** "mostrame en pantalla ideas para que el reloj parezca uno ferroviario suizo" y después "aplicalas y tildalas a medida que avanzás".
 
 ---
 
-### Task A5: Mouse animado y velocidad
+# Fase C — Sesión en vivo
+
+### Task C1: Preferencias en vivo, proveedores y uso diario
 
 **Files:**
-- Create: `windows/src/main/kotlin/com/controlxia/windows/actions/CursorAnimator.kt`
-- Modify: `windows/src/main/kotlin/com/controlxia/windows/actions/InputTools.kt`, `WindowsToolset.kt`
-- Modify: `windows/src/main/kotlin/com/controlxia/windows/config/AppSettings.kt` (`val mouseSpeed: MouseSpeed = MouseSpeed.FAST`)
-- Test: `windows/src/test/kotlin/com/controlxia/windows/CursorTest.kt`
-
-**Interfaces:**
-- Produces:
-  - `@Serializable enum class MouseSpeed(val displayName: String, val durationMs: Int) { INSTANT("Instantáneo", 0), FAST("Rápido", 120), NATURAL("Natural", 350) }`
-  - `object CursorPath { fun points(from: Point, to: Point, durationMs: Int, stepMs: Int = 8): List<Point> }` — ease-in-out (`t*t*(3-2t)`), `size = max(1, durationMs / stepMs)`, el último es `to`.
-  - `class CursorAnimator(robot: () -> Robot, speed: () -> MouseSpeed) { suspend fun moveTo(target: Point) }` — `delay(stepMs)` entre puntos.
-  - `InputTools(robot, screen, animator: CursorAnimator)`; `mouse_click` y `mouse_move` mueven con `animator.moveTo` antes de hacer clic.
-
-- [ ] **Step 1: Write the failing test**
-
-```kotlin
-class CursorTest {
-    @Test fun `instant is a single point at the target`() {
-        assertEquals(listOf(Point(50, 60)), CursorPath.points(Point(0, 0), Point(50, 60), 0))
-    }
-    @Test fun `natural path eases and ends exactly at target`() {
-        val p = CursorPath.points(Point(0, 0), Point(100, 0), 350)
-        assertEquals(43, p.size); assertEquals(Point(100, 0), p.last())
-        assertTrue(p.first().x < 10); assertTrue(p.zipWithNext().all { (a, b) -> b.x >= a.x })
-    }
-}
-```
-
-- [ ] **Step 2: Run** `./gradlew :windows:test --tests "com.controlxia.windows.CursorTest"` → Expected: FAIL (`Unresolved reference: CursorPath`).
-- [ ] **Step 3: Implement** `MouseSpeed`, `CursorPath`, `CursorAnimator` y el cambio en `InputTools`/`WindowsToolset` (`WindowsToolset` recibe `mouseSpeed: () -> MouseSpeed`, el controller pasa `{ settings.current.mouseSpeed }`).
-- [ ] **Step 4: Run** `./gradlew :windows:test` → Expected: PASS.
-- [ ] **Step 5: Commit**
-
-```bash
-git add windows/src
-git commit -m "Animate the mouse with a configurable speed"
-```
-
----
-
-### Task A6: Prioridad del usuario y Esc Esc
-
-**Files:**
-- Create: `windows/src/main/kotlin/com/controlxia/windows/input/UserActivity.kt`
-- Create: `windows/src/main/kotlin/com/controlxia/windows/input/InputHooks.kt`
-- Modify: `windows/src/main/kotlin/com/controlxia/windows/assistant/AssistantController.kt` (creación de `assistant` ~línea 165 y `handleCommand` ~511)
-- Test: `windows/src/test/kotlin/com/controlxia/windows/UserActivityTest.kt`
-
-**Interfaces:**
-- Consumes: `Assistant(beforeTool = ...)` (Task A1).
-- Produces:
-  - `class UserActivity(clock: () -> Long, var resumeAfterMs: Long = 2_000)` con `fun onUserInput()`, `val lastInputAt: Long` (0 si nunca), `fun isActive(): Boolean`, `suspend fun awaitIdle(maxWaitMs: Long = 60_000): Boolean` (sondea cada 100 ms con `delay`; `true` cuando está quieto, `false` al vencer).
-  - `class DoubleEscDetector(clock: () -> Long, windowMs: Long = 1_000) { fun onEsc(): Boolean }` — `true` en el segundo Esc dentro de la ventana; después se reinicia.
-  - `class InputHooks(onUserInput: () -> Unit, onEsc: () -> Unit) { fun start(); fun stop(); val isRunning: Boolean }` — `WH_MOUSE_LL` (14) y `WH_KEYBOARD_LL` (13) en un hilo propio con bucle `GetMessage`; ignora eventos con `LLMHF_INJECTED` (0x01) y `LLKHF_INJECTED` (0x10); solo informa "hubo actividad" y Esc (`VK_ESCAPE` = 0x1B, en key-down); `stop` manda `WM_QUIT` con `PostThreadMessage` y quita los hooks. Si `jna-platform` no trae `LowLevelMouseProc`/`MSLLHOOKSTRUCT`, definirlos en el mismo archivo. En no-Windows `start()` no hace nada.
-  - `val UI_CATEGORIES = setOf(ActionCategory.SCREEN_CONTROL, ActionCategory.INPUT_CONTROL)`.
-
-- [ ] **Step 1: Write the failing test**
-
-```kotlin
-class UserActivityTest {
-    @Test fun `active right after input and idle after resume delay`() {
-        var now = 1_000L
-        val a = UserActivity({ now }, resumeAfterMs = 2_000)
-        assertFalse(a.isActive()); a.onUserInput(); assertTrue(a.isActive())
-        now += 2_001; assertFalse(a.isActive())
-    }
-    @Test fun `awaitIdle waits until the user stops`() = runTest {
-        val a = UserActivity({ testScheduler.currentTime }, resumeAfterMs = 2_000)
-        a.onUserInput()
-        assertTrue(a.awaitIdle()); assertTrue(testScheduler.currentTime >= 2_000)
-    }
-    @Test fun `awaitIdle gives up after maxWait`() = runTest {
-        val a = UserActivity({ testScheduler.currentTime }, resumeAfterMs = 2_000)
-        val keepBusy = launch { while (true) { a.onUserInput(); delay(500) } }
-        assertFalse(a.awaitIdle(maxWaitMs = 5_000)); keepBusy.cancel()
-    }
-    @Test fun `double esc within one second`() {
-        var now = 0L
-        val d = DoubleEscDetector({ now })
-        assertFalse(d.onEsc()); now = 900; assertTrue(d.onEsc())
-        now = 1_000; assertFalse(d.onEsc()); now = 2_500; assertFalse(d.onEsc())
-    }
-}
-```
-
-- [ ] **Step 2: Run** `./gradlew :windows:test --tests "com.controlxia.windows.UserActivityTest"` → Expected: FAIL (`Unresolved reference: UserActivity`).
-- [ ] **Step 3: Implement** `UserActivity`, `DoubleEscDetector`, `InputHooks`.
-- [ ] **Step 4: Wire into `AssistantController`**
-  - `val activity = UserActivity(System::currentTimeMillis)`, `private val escs = DoubleEscDetector(System::currentTimeMillis)`, `private val hooks = InputHooks(onUserInput = activity::onUserInput, onEsc = { if (escs.onEsc()) dismiss() })`.
-  - `Assistant(..., beforeTool = { tool, call -> if (tool.categoryFor(call.arguments) in UI_CATEGORIES && !activity.awaitIdle()) "No lo hice: el usuario siguió usando la PC más de un minuto." else null })`. Mientras espera, `_ui.status = "Espero a que termines…"`.
-  - En `handleCommand`: `hooks.start()` antes de `assistant.process` y `hooks.stop()` en `finally`.
-  - `activity.resumeAfterMs` sale de `settings.current.live.resumeAfterMs` cuando exista (Task B1); hasta entonces 2000.
-- [ ] **Step 5: Run** `./gradlew :windows:test :desktop:compileKotlin` → Expected: PASS / BUILD SUCCESSFUL.
-- [ ] **Step 6: Commit**
-
-```bash
-git add windows/src
-git commit -m "Pause UI actions while the user is using the PC; Esc twice cancels"
-```
-
-**Fin de la Fase A:** se puede compilar el portable (`./gradlew :desktop:portableWindowsZip -PtargetOs=windows`) y probar en Windows "mostrame en pantalla ideas para ordenar mi escritorio" y "marcá el botón Guardar".
-
----
-
-# Fase B — Sesión en vivo
-
-### Task B1: Preferencias en vivo, proveedores y uso diario
-
-**Files:**
-- Create: `brain/src/main/kotlin/com/controlxia/brain/live/RealtimeSession.kt` (solo `LiveProvider` en esta tarea; el resto en B2)
+- Create: `brain/src/main/kotlin/com/controlxia/brain/live/RealtimeSession.kt` (solo `LiveProvider` en esta tarea; el resto en C2)
 - Create: `windows/src/main/kotlin/com/controlxia/windows/live/LiveUsage.kt`
 - Modify: `windows/src/main/kotlin/com/controlxia/windows/config/AppSettings.kt`
 - Test: `windows/src/test/kotlin/com/controlxia/windows/LiveSettingsTest.kt`
@@ -572,7 +920,7 @@ git commit -m "Add live mode preferences, providers and daily usage"
 
 ---
 
-### Task B2: `RealtimeSession` y Gemini Live
+### Task C2: `RealtimeSession` y Gemini Live
 
 **Files:**
 - Modify: `brain/src/main/kotlin/com/controlxia/brain/live/RealtimeSession.kt`
@@ -731,14 +1079,14 @@ git commit -m "Add RealtimeSession and Gemini Live session over WebSocket"
 
 ---
 
-### Task B3: OpenAI Realtime
+### Task C3: OpenAI Realtime
 
 **Files:**
 - Create: `brain/src/main/kotlin/com/controlxia/brain/live/OpenAiRealtimeSession.kt`
 - Test: `brain/src/test/kotlin/com/controlxia/brain/OpenAiRealtimeTest.kt`
 
 **Interfaces:**
-- Consumes: `RealtimeSession`, `LiveEvent`, `LiveSetup`, `Pcm` (Task B2).
+- Consumes: `RealtimeSession`, `LiveEvent`, `LiveSetup`, `Pcm` (Task C2).
 - Produces: `class OpenAiRealtimeSession(client: OkHttpClient, baseUrl: String = "wss://api.openai.com/v1/realtime", clock: () -> Long = System::currentTimeMillis) : RealtimeSession` con `capabilities = LiveCapabilities(continuousVideo = false, minFrameIntervalMs = 3_000, inputSampleRate = 16_000)` (re-muestrea por dentro a 24 kHz).
 
   Mensajes:
@@ -843,29 +1191,30 @@ git commit -m "Add OpenAI Realtime session"
 
 ---
 
-### Task B4: Captura de pantalla para el video
+### Task C4: Captura de pantalla para el video
 
 **Files:**
 - Create: `windows/src/main/kotlin/com/controlxia/windows/live/ScreenFeed.kt`
-- Modify: `windows/src/main/kotlin/com/controlxia/windows/actions/ScreenTools.kt` (agregar `fun useMapping(m: Mapping)`)
-- Modify: `windows/src/main/kotlin/com/controlxia/windows/platform/Win32.kt` (agregar `fun foregroundMonitorBounds(): Rectangle?` con `MonitorFromWindow` + `GetMonitorInfo`)
+- Modify: `windows/src/main/kotlin/com/controlxia/windows/screen/ScreenShots.kt` (agregar `signature` y `changed` a `FrameCodec`)
 - Test: `windows/src/test/kotlin/com/controlxia/windows/ScreenFeedTest.kt`
 
 **Interfaces:**
-- Consumes: `ScreenCapture.Mapping(bounds, scale)` y `ScreenCapture.toScreen` (ya existen).
+- Consumes: `FrameCodec`, `ShotMapping`, `CoordinateMode`, `ScreenShooter.adopt`, `Win32.foregroundMonitorBounds` (Task A3).
 - Produces:
-  - `class Frame(val jpeg: ByteArray, val mapping: ScreenCapture.Mapping)`
-  - `object FrameCodec { fun downscale(img: BufferedImage, maxWidth: Int): BufferedImage; fun jpeg(img: BufferedImage, quality: Float): ByteArray; fun signature(img: BufferedImage): IntArray /* 32×18 en gris */; fun changed(a: IntArray, b: IntArray): Boolean /* diferencia media > 2.0 */ }`
-  - `class ScreenFeed(grab: (Rectangle) -> BufferedImage, bounds: () -> Rectangle, onMapping: (ScreenCapture.Mapping) -> Unit = {}, maxWidth: Int = 1024, quality: Float = 0.6f) { fun next(force: Boolean = false): Frame? }` — `null` si no cambió desde la última enviada (salvo `force`); baja la calidad a 0.4 y después el ancho a 768 si el JPEG pasa 700 000 bytes; llama `onMapping` con cada imagen devuelta (así `mouse_click` y `overlay_mark` usan las coordenadas de la última imagen que vio el modelo).
-  - En producción: `grab = { robot.createScreenCapture(it) }`, `bounds = { Win32.foregroundMonitorBounds() ?: pantalla principal }`, `onMapping = toolset.screen::useMapping`.
+  - `FrameCodec.signature(img: BufferedImage): IntArray` (32×18 en gris) y `FrameCodec.changed(a: IntArray, b: IntArray): Boolean` (diferencia media > 2.0).
+  - `class Frame(val jpeg: ByteArray, val mapping: ShotMapping)`
+  - `class ScreenFeed(grab: (Rectangle) -> BufferedImage, bounds: () -> Rectangle, mode: () -> CoordinateMode, onMapping: (ShotMapping) -> Unit = {}, maxWidth: Int = 1024) { fun next(force: Boolean = false): Frame? }` — `null` si no cambió desde la última enviada (salvo `force`); codifica con `FrameCodec.encodeWithinBudget`; llama `onMapping` con cada imagen devuelta, así `computer` y `overlay_mark` usan las coordenadas de la última imagen que vio el modelo.
+  - En producción: mismos `grab` y `bounds` que `ScreenShooter`; `mode` = `NORMALIZED_1000` con Gemini Live y `PIXELS` con OpenAI Realtime; `onMapping = toolset.shooter::adopt`.
 
 - [ ] **Step 1: Write the failing test**
 
 ```kotlin
 class ScreenFeedTest {
-    private var image = BufferedImage(1920, 1080, BufferedImage.TYPE_INT_RGB)
-    private val feed = ScreenFeed({ image }, { Rectangle(-1920, 0, 1920, 1080) })
-    private fun paint(color: Color, w: Int = 600, h: Int = 400) = image.createGraphics().run { this.color = color; fillRect(100, 100, w, h); dispose() }
+    private val image = BufferedImage(1920, 1080, BufferedImage.TYPE_INT_RGB)
+    private var mode = CoordinateMode.NORMALIZED_1000
+    private val adopted = mutableListOf<ShotMapping>()
+    private val feed = ScreenFeed({ image }, { Rectangle(-1920, 0, 1920, 1080) }, { mode }, { adopted += it })
+    private fun paint(color: Color) = image.createGraphics().run { this.color = color; fillRect(100, 100, 600, 400); dispose() }
 
     @Test fun `unchanged screen sends nothing, a big change sends a frame`() {
         assertNotNull(feed.next()); assertNull(feed.next())
@@ -875,18 +1224,16 @@ class ScreenFeedTest {
     @Test fun `frame is downscaled and maps back to a negative-origin monitor`() {
         val f = feed.next()!!
         assertEquals(1024, ImageIO.read(f.jpeg.inputStream()).width)
-        assertEquals(Point(-1920 + 960, 540), ScreenCapture(robot = { error("no") }).apply { useMapping(f.mapping) }.toScreen(512, 288))
-    }
-    @Test fun `noisy 4K screen stays under the size limit`() {
-        image = BufferedImage(3840, 2160, BufferedImage.TYPE_INT_RGB).apply { val r = Random(1); for (x in 0 until width) for (y in 0 until height) setRGB(x, y, r.nextInt()) }
-        val f = ScreenFeed({ image }, { Rectangle(0, 0, 3840, 2160) }).next()!!
-        assertTrue(f.jpeg.size <= 700_000)
+        assertEquals(Point(-960, 540), f.mapping.toScreen(500, 500))
+        assertEquals(listOf(f.mapping), adopted)
+        mode = CoordinateMode.PIXELS
+        assertEquals(Point(-960, 540), feed.next(force = true)!!.mapping.toScreen(512, 288))
     }
 }
 ```
 
 - [ ] **Step 2: Run** `./gradlew :windows:test --tests "com.controlxia.windows.ScreenFeedTest"` → Expected: FAIL (`Unresolved reference: ScreenFeed`).
-- [ ] **Step 3: Implement** `Frame`, `FrameCodec`, `ScreenFeed`, `useMapping`, `foregroundMonitorBounds`.
+- [ ] **Step 3: Implement** `FrameCodec.signature`, `FrameCodec.changed`, `Frame`, `ScreenFeed`.
 - [ ] **Step 4: Run** `./gradlew :windows:test` → Expected: PASS (los tests corren headless: solo usan `BufferedImage`).
 - [ ] **Step 5: Commit**
 
@@ -897,7 +1244,7 @@ git commit -m "Add screen feed with change detection and frame coordinates"
 
 ---
 
-### Task B5: Audio de salida, eco y tonos
+### Task C5: Audio de salida, eco y tonos
 
 **Files:**
 - Create: `windows/src/main/kotlin/com/controlxia/windows/live/AudioPlayer.kt`
@@ -939,7 +1286,7 @@ git commit -m "Add live audio player, echo gate and chimes"
 
 ---
 
-### Task B6: Confirmaciones locales en vivo
+### Task C6: Confirmaciones locales en vivo
 
 **Files:**
 - Create: `windows/src/main/kotlin/com/controlxia/windows/live/LiveConfirmer.kt`
@@ -988,7 +1335,7 @@ git commit -m "Add local confirmations for live mode"
 
 ---
 
-### Task B7: LiveController — bucle principal
+### Task C7: LiveController — bucle principal
 
 **Files:**
 - Create: `windows/src/main/kotlin/com/controlxia/windows/live/LiveController.kt`
@@ -996,7 +1343,7 @@ git commit -m "Add local confirmations for live mode"
 - Test: `windows/src/test/kotlin/com/controlxia/windows/LiveControllerTest.kt`
 
 **Interfaces:**
-- Consumes: `RealtimeSession`/`LiveEvent`/`LiveSetup` (B2), `ToolGate` (A1), `UserActivity` + `UI_CATEGORIES` (A6), `EchoGate`/`rms`/`Tones` (B5), `LiveConfirmer` (B6), `LiveUsage` (B1), `Frame` (B4), `OverlayBoard` (A2).
+- Consumes: `RealtimeSession`/`LiveEvent`/`LiveSetup` (C2), `ToolGate` (A1), `UserActivity` + `UI_CATEGORIES` (A6), `EchoGate`/`rms`/`Tones` (C5), `LiveConfirmer` (C6), `LiveUsage` (C1), `Frame` (C4), `OverlayBoard` (B1).
 - Produces:
 
 ```kotlin
@@ -1042,14 +1389,14 @@ object LivePrompt { fun build(agentName: String, customInstructions: String, sen
   - Gate propio: `ToolGate(permissions, confirmer, maxIdenticalCalls = 50, beforeRun = { si es de UI_CATEGORIES y !activity.awaitIdle() → "No lo hice: el usuario siguió usando la PC más de un minuto." })`; `gate.reset()` al iniciar y `resetRepeats()` con cada `UserTranscript(final = true)` o cada `TurnComplete`.
   - Micrófono: `muted` o `confirmer.listening` → manda ceros (y en el segundo caso pasa el audio a `confirmer.onFrame`); si no, `EchoGate.filter(frame, audio.isPlaying)`. `level = rms / 32768`.
   - Eventos: `AudioOut` → `play` + `SPEAKING`; `Interrupted` → `clearPlayback` + `LISTENING`; transcripciones → `userText`/`modelText` y al cerrar el turno `onExchange(user, model)`; `ToolCall` → cola secuencial (un solo trabajador) que corre `gate.run(tools()[name], …)` con estado `ACTING` y `status = tool.progressText(args)`, y manda `sendToolResult`; `ToolCancel` → cancela el trabajo si el id coincide y responde `"Cancelado."`; `TurnComplete` → `LISTENING`; `GoingAway` → `reconnect()`; `Failed(retryable = true)` → un `reconnect()`, si vuelve a fallar → `stop` con `"Se cortó la conexión del modo en vivo."`; `Failed(false)`/`Closed` → `stop` con el mensaje.
-  - Herramientas ofrecidas: `tools()` sin `look_at_screen`, más `end_live`.
+  - Herramientas ofrecidas: `tools()` más `end_live`. En vivo el modelo ya ve el video, por eso las manos que se le dan son `ComputerTool(live = true)` (sin `screenshot` ni `zoom`; lo arma el wiring de C9).
   - `stop`: cancela trabajos, `audio.stopCapture()`, `audio.clearPlayback()`, `audio.play(Tones.STOP)`, `session.close()`, suma el uso que falta, `board.clear()`, estado `OFF`, `status = reason`.
 
-  `LivePrompt.build` (texto fijo; incluye estas reglas en este orden): sos `<agentName>`, hablás español rioplatense breve; actuás mientras el usuario habla; preferís `screen_read`/`screen_tap`/`screen_type` y `do_steps` para varias acciones; con imágenes las coordenadas de `mouse_click` son las de la última imagen; para mostrar ideas usás `overlay_card` y tildás con `overlay_check`; si el usuario usa la PC, esperás; nunca decís que el usuario aprobó algo: las confirmaciones las hace la app; `end_live` cuando el usuario dice que terminaron; si `sendScreen` es false: "No ves la pantalla: usá screen_read para saber qué hay."; al final, `"Instrucciones del usuario: <custom>"` si no está vacío.
+  `LivePrompt.build` (texto fijo; incluye estas reglas en este orden): sos `<agentName>`, hablás español rioplatense breve; actuás mientras el usuario habla; preferís `screen_read`/`screen_tap`/`screen_type` y `do_steps` para varias acciones; para clics, arrastres, dibujos y juegos usás `computer`, y sus coordenadas son las de la última imagen del video; para tareas largas de muchos pasos usás `do_task` y seguís conversando; para mostrar ideas usás `overlay_card` y tildás con `overlay_check`; si el usuario usa la PC, esperás; nunca decís que el usuario aprobó algo: las confirmaciones las hace la app; `end_live` cuando el usuario dice que terminaron; si `sendScreen` es false: "No ves la pantalla: usá screen_read para saber qué hay."; al final, `"Instrucciones del usuario: <custom>"` si no está vacío.
 
 - [ ] **Step 1: Write the test harness and the failing test**
 
-Crear `windows/src/test/kotlin/com/controlxia/windows/LiveTestHarness.kt` (lo reusan B8 y C2):
+Crear `windows/src/test/kotlin/com/controlxia/windows/LiveTestHarness.kt` (lo reusan C8 y D2):
 - `class FakeSession(continuous: Boolean) : RealtimeSession` — `capabilities = LiveCapabilities(continuous, if (continuous) 1_000 else 3_000, 16_000)`; campos `connected`, `setup: LiveSetup?`, `audioSent: MutableList<ShortArray>`, `results: MutableMap<String, ToolResult>`, `framesSent: Int`, `reconnects: Int`, `closed: Boolean`; `fun emit(e: LiveEvent)` (manda al `Channel` de `events`).
 - `class FakeAudio : LiveAudio` — `fun emit(frame: ShortArray)` llama al callback de captura; `var playing` (= `isPlaying`); `cleared`, `captureStopped`, `played: MutableList<ByteArray>`.
 - `class Harness(val controller: LiveController, val session: FakeSession, val audio: FakeAudio, val confirmer: LiveConfirmer)`.
@@ -1096,10 +1443,10 @@ class LiveControllerTest {
         h.session.emit(LiveEvent.ToolCall("c1", "end_live", JsonObject(emptyMap()))); settle()
         assertFalse(h.controller.isActive)
     }
-    @Test fun `look_at_screen is never offered`() = runTest {
-        val h = harness(extraTools = listOf(tool("look_at_screen", "x", ActionCategory.SCREEN_READ) { ToolResult("img") }))
-        h.controller.start()
-        assertFalse(h.session.setup!!.tools.any { it.name == "look_at_screen" }); assertTrue(h.session.setup!!.tools.any { it.name == "end_live" })
+    @Test fun `app tools and end_live are offered once each`() = runTest {
+        val h = harness(); h.controller.start()
+        val names = h.session.setup!!.tools.map { it.name }
+        assertTrue("fake_tap" in names); assertTrue("end_live" in names); assertEquals(names.size, names.toSet().size)
     }
     @Test fun `prompt carries custom instructions and screen rule`() {
         val p = LivePrompt.build("Xia", "Hablame de usted", sendScreen = false)
@@ -1120,14 +1467,14 @@ git commit -m "Add live controller core loop and live prompt"
 
 ---
 
-### Task B8: LiveController — seguridad, pantalla y límites
+### Task C8: LiveController — seguridad, pantalla y límites
 
 **Files:**
 - Modify: `windows/src/main/kotlin/com/controlxia/windows/live/LiveController.kt`
 - Test: `windows/src/test/kotlin/com/controlxia/windows/LiveControllerTest.kt` (agregar)
 
 **Interfaces:**
-- Consumes: todo lo de B7.
+- Consumes: todo lo de C7.
 - Produces: `fun onUserInput()` y `fun onDoubleEsc()` en `LiveController` (los llaman los hooks), y el comportamiento:
   - Confirmación: mientras `confirmer.pending != null`, estado `CONFIRMING`, `ui.confirmQuestion` = la pregunta, `audio.clearPlayback()` y el modelo recibe silencio.
   - Usuario activo: con `activity.isActive()` y una tool de UI esperando, estado `USER_HAS_CONTROL` y `status = "Tu turno: estás usando la PC"`.
@@ -1179,7 +1526,7 @@ git commit -m "Add live controller core loop and live prompt"
     }
 ```
 
-(`harness(...)` y `settle()` vienen de `LiveTestHarness.kt` (Task B7); `mapping = ScreenCapture.Mapping(Rectangle(0, 0, 10, 10), 1.0)` es un campo del test.)
+(`harness(...)` y `settle()` vienen de `LiveTestHarness.kt` (Task C7); `mapping = ShotMapping(Rectangle(0, 0, 10, 10), 10, 10, CoordinateMode.PIXELS)` es un campo del test.)
 
 - [ ] **Step 2: Run** `./gradlew :windows:test --tests "com.controlxia.windows.LiveControllerTest"` → Expected: FAIL en los 6 nuevos.
 - [ ] **Step 3: Implement** el comportamiento de arriba.
@@ -1193,7 +1540,7 @@ git commit -m "Live mode: local confirmations, user priority, screen frames and 
 
 ---
 
-### Task B9: Conectar el modo en vivo a la app
+### Task C9: Conectar el modo en vivo a la app
 
 **Files:**
 - Create: `windows/src/main/kotlin/com/controlxia/windows/live/WindowsLiveAudio.kt`
@@ -1221,7 +1568,7 @@ git commit -m "Live mode: local confirmations, user priority, screen frames and 
 - [ ] **Step 2: Run** `./gradlew :windows:test --tests "com.controlxia.windows.DirectCommandsTest"` → Expected: FAIL.
 - [ ] **Step 3: Implement**
   - Regla en `DirectCommands.parse` (el pedido entero, con verbos opcionales activá/poné/entrá en/pasá a/iniciá y nombre del agente opcional): `^(?:(?:activa|pone|entra en|pasa a|inicia)\s+(?:el\s+)?)?modo\s+(?:en\s+)?vivo$|^toma\s+el\s+control$` sobre el texto normalizado.
-  - En `AssistantController`: crear `LiveController` con `sessionFactory = { if (it == GEMINI) GeminiLiveSession(http) else OpenAiRealtimeSession(http) }`, `config` = `LiveConfig` desde `settings.current.live` (`modelOrDefault()`, `voiceOrDefault()`), `agentName`, `customInstructions` y `secrets.get(SecretStore.llmKey(provider.keyFrom))` (null si la clave está vacía), `tools` = todas las de `toolGroups()` aplanadas (incluye MCP y pizarra) con `do_steps` reemplazado por `StepsTool(byName, { live.gate }, snapshot)`, `frames = if (sendScreen) FrameSource(ScreenFeed(...)::next) else null`, `audio = WindowsLiveAudio(mic, AudioPlayer(), restoreSink = { wakeSink })`, `confirmer = LiveConfirmer({ stt?.newSession() })`, `onExchange` → `history.add(HistoryEntry(now, user, model, conversationId = liveId))` si el historial está activo.
+  - En `AssistantController`: crear `LiveController` con `sessionFactory = { if (it == GEMINI) GeminiLiveSession(http) else OpenAiRealtimeSession(http) }`, `config` = `LiveConfig` desde `settings.current.live` (`modelOrDefault()`, `voiceOrDefault()`), `agentName`, `customInstructions` y `secrets.get(SecretStore.llmKey(provider.keyFrom))` (null si la clave está vacía), `tools` = todas las de `toolGroups()` aplanadas (incluye MCP y pizarra) con `computer` reemplazado por `ComputerTool(toolset.shooter, toolset.input, toolset.animator, mode = liveMode, live = true, onAct = { x, y -> board.pulse(x, y) })` y `do_steps` por `StepsTool(byName, { live.gate }, snapshot)` (las tareas largas, `do_task` y compañía, se suman en C11), `frames = if (sendScreen) FrameSource(ScreenFeed(grab, bounds, mode = liveMode, onMapping = toolset.shooter::adopt)::next) else null` con `liveMode = { if (provider == GEMINI) NORMALIZED_1000 else PIXELS }`, `audio = WindowsLiveAudio(mic, AudioPlayer(), restoreSink = { wakeSink })`, `confirmer = LiveConfirmer({ stt?.newSession() })`, `onExchange` → `history.add(HistoryEntry(now, user, model, conversationId = liveId))` si el historial está activo.
   - Segundo `GlobalHotkey { toggleLive() }` registrado con `settings.current.live.hotkey` (y re-registrado al cambiarlo, como `applyHotkey`).
   - `handleCommand`: si `DirectCommands.parse(...) == LiveMode` → `toggleLive()` y no pasa al LLM. `activate()` no hace nada mientras `live.isActive`. Pedidos del teléfono nunca inician el modo en vivo.
   - Mientras hay sesión en vivo: `InputHooks` activos con `onUserInput = live::onUserInput` y Esc Esc → `live.onDoubleEsc()`; al terminar, se apagan y vuelve el `WakeSink`.
@@ -1236,7 +1583,7 @@ git commit -m "Wire live mode into the assistant: hotkey, voice command and hist
 
 ---
 
-### Task B10: Indicador flotante, sección "En vivo" y guía
+### Task C10: Indicador flotante, sección "En vivo" y guía
 
 **Files:**
 - Create: `desktop/src/main/kotlin/com/controlxia/desktop/ui/LiveOrb.kt`
@@ -1264,13 +1611,78 @@ git add desktop/src docs README.md
 git commit -m "Add live orb, live settings section and user guide"
 ```
 
-**Fin de la Fase B:** compilar el portable y probar en Windows con una clave de Gemini: Ctrl+Alt+Espacio → "abrí el bloc de notas y escribí una lista de compras" → mover el mouse a mitad (debe esperar) → Esc Esc.
+---
+
+### Task C11: Tareas largas en vivo: `do_task`, `steer_task`, `stop_task`
+
+**Files:**
+- Create: `windows/src/main/kotlin/com/controlxia/windows/live/LiveTasks.kt`
+- Modify: `windows/src/main/kotlin/com/controlxia/windows/live/LiveController.kt`, `LivePrompt.kt`, `windows/src/main/kotlin/com/controlxia/windows/assistant/AssistantController.kt`
+- Test: `windows/src/test/kotlin/com/controlxia/windows/LiveControllerTest.kt` (agregar) y `LiveTestHarness.kt` (agregar el parámetro `tasks: TaskBackend? = null` a `harness(...)` y `textsSent: MutableList<String>` a `FakeSession`)
+
+**Interfaces:**
+- Consumes: `Assistant.steer`/`process` (Task A5), `LiveController` (Tasks C7/C8), `LiveConfirmer` (Task C6).
+- Produces:
+  - `interface TaskBackend { val running: Boolean; fun start(goal: String, onProgress: (String) -> Unit, onDone: (String) -> Unit): Boolean; fun steer(text: String): Boolean; fun stop() }` — `start` devuelve `false` si ya hay una tarea.
+  - `fun liveTaskTools(tasks: TaskBackend, onProgress: (String) -> Unit, onDone: (String) -> Unit): List<Tool>` → `do_task {goal}` (`INFO`; responde al instante `"Empecé: <goal>. Te aviso cuando termine."` o `"Ya hay una tarea en curso: usá steer_task o stop_task."`), `steer_task {text}`, `stop_task {}`, `task_status {}`.
+  - `LiveController(..., tasks: TaskBackend? = null)`: suma esas tools a las ofrecidas; mientras `tasks.running`, las tools de `UI_CATEGORIES` que pida el modelo en tiempo real devuelven `"Hay una tarea en curso; para cambiarla usá steer_task o stop_task."` sin ejecutarse; el progreso va a `ui.status`; al terminar, `session.sendText("(Aviso de la app, no del usuario) La tarea terminó: <resumen>")`; `stop()` y `onDoubleEsc()` también llaman `tasks.stop()`.
+  - `AssistantController`: un segundo `Assistant` para el modo en vivo (mismas tools y grupos que el modo normal, con `ComputerTool` **no** live, `confirmer = liveConfirmer`, `screenConfigs` igual que A7) envuelto en una `TaskBackend` que corre `process(goal)` en su propio `Job`.
+  - `LivePrompt`: "Para pedidos de varios pasos (dibujar algo, completar un formulario, armar un documento) usá do_task y contale al usuario qué vas haciendo. Si el usuario corrige o agrega algo mientras tanto, usá steer_task; si dice que pares, stop_task. Para acciones sueltas e inmediatas (una tecla, un clic, subir el volumen) usá las herramientas directas."
+
+- [ ] **Step 1: Write the failing tests**
+
+```kotlin
+    private class FakeTasks : TaskBackend {
+        override var running = false; var goal = ""; val steers = mutableListOf<String>(); var stopped = false
+        lateinit var done: (String) -> Unit
+        override fun start(goal: String, onProgress: (String) -> Unit, onDone: (String) -> Unit): Boolean {
+            if (running) return false; running = true; this.goal = goal; done = { running = false; onDone(it) }; onProgress("Abriendo Illustrator…"); return true
+        }
+        override fun steer(text: String) = running.also { if (it) steers += text }
+        override fun stop() { stopped = true; running = false }
+    }
+
+    @Test fun `do_task starts in background and reports when done`() = runTest {
+        val tasks = FakeTasks(); val h = harness(tasks = tasks); h.controller.start()
+        h.session.emit(LiveEvent.ToolCall("c1", "do_task", buildJsonObject { put("goal", "dibujá un reloj escolar") })); settle()
+        assertEquals("dibujá un reloj escolar", tasks.goal)
+        assertTrue(h.session.results["c1"]!!.text.startsWith("Empecé"))
+        assertEquals("Abriendo Illustrator…", h.controller.ui.value.status)
+        tasks.done("Listo, dibujé el reloj."); settle()
+        assertTrue(h.session.textsSent.last().endsWith("La tarea terminó: Listo, dibujé el reloj."))
+    }
+    @Test fun `steer and stop reach the running task`() = runTest {
+        val tasks = FakeTasks(); val h = harness(tasks = tasks); h.controller.start()
+        h.session.emit(LiveEvent.ToolCall("c1", "do_task", buildJsonObject { put("goal", "reloj") }))
+        h.session.emit(LiveEvent.ToolCall("c2", "steer_task", buildJsonObject { put("text", "agregá los números más rápido") })); settle()
+        assertEquals(listOf("agregá los números más rápido"), tasks.steers)
+        h.controller.onDoubleEsc(); runCurrent(); assertTrue(tasks.stopped)
+    }
+    @Test fun `realtime ui actions wait for the running task`() = runTest {
+        val tasks = FakeTasks(); val h = harness(tasks = tasks); h.controller.start()
+        h.session.emit(LiveEvent.ToolCall("c1", "do_task", buildJsonObject { put("goal", "reloj") }))
+        h.session.emit(LiveEvent.ToolCall("c2", "fake_tap", JsonObject(emptyMap()))); settle()
+        assertEquals("Hay una tarea en curso; para cambiarla usá steer_task o stop_task.", h.session.results["c2"]!!.text)
+    }
+```
+
+- [ ] **Step 2: Run** `./gradlew :windows:test --tests "com.controlxia.windows.LiveControllerTest"` → Expected: FAIL en los 3 nuevos.
+- [ ] **Step 3: Implement** `TaskBackend`, `liveTaskTools`, los cambios de `LiveController`/`LivePrompt` y el `Assistant` de tareas en `AssistantController`.
+- [ ] **Step 4: Run** `./gradlew :windows:test :desktop:compileKotlin` → Expected: PASS / BUILD SUCCESSFUL.
+- [ ] **Step 5: Commit**
+
+```bash
+git add windows/src
+git commit -m "Live mode delegates multi-step tasks to the screen agent and lets the user steer them"
+```
+
+**Fin de la Fase C:** con una clave de Gemini, Ctrl+Alt+Espacio → "abrí Illustrator y dibujá un reloj escolar" → mientras trabaja, "agregá los números más rápido" → "jugá al 2048: arriba, izquierda, abajo" (cada flecha al instante) → mover el mouse a mitad (espera) → Esc Esc.
 
 ---
 
-# Fase C — Enseñar y aprender programas
+# Fase D — Enseñar y aprender programas
 
-### Task C1: `wait_for_user` y modo enseñar
+### Task D1: `wait_for_user` y modo enseñar
 
 **Files:**
 - Create: `windows/src/main/kotlin/com/controlxia/windows/live/TeachTools.kt`
@@ -1278,7 +1690,7 @@ git commit -m "Add live orb, live settings section and user guide"
 - Test: `windows/src/test/kotlin/com/controlxia/windows/TeachTest.kt`
 
 **Interfaces:**
-- Consumes: `UserActivity.lastInputAt` (A6), `SceneDiff.between` (A4).
+- Consumes: `UserActivity.lastInputAt` (A6), `SceneDiff.between` (A8).
 - Produces: `fun waitForUserTool(activity: UserActivity, snapshot: suspend () -> ScreenSnapshot?, clock: () -> Long): Tool` — nombre `wait_for_user`, `INFO`, parámetros `what` (string, obligatorio: qué tiene que hacer el usuario) y `seconds` (5–120, defecto 60). Vuelve cuando hubo input del usuario después de llamarla **y** pasaron 1500 ms quieto → `"El usuario terminó. " + SceneDiff.between(antes, después)`; al vencer → `"Pasaron <n> segundos sin que el usuario hiciera nada."`. Sondea cada 100 ms.
 
 - [ ] **Step 1: Write the failing test**
@@ -1318,7 +1730,7 @@ git commit -m "Add teach mode with wait_for_user"
 
 ---
 
-### Task C2: Notas por programa y lectura de páginas
+### Task D2: Notas por programa y lectura de páginas
 
 **Files:**
 - Create: `windows/src/main/kotlin/com/controlxia/windows/live/AppNotes.kt`
@@ -1327,7 +1739,7 @@ git commit -m "Add teach mode with wait_for_user"
 - Test: `windows/src/test/kotlin/com/controlxia/windows/AppNotesTest.kt`
 
 **Interfaces:**
-- Consumes: `LiveController` (B7/B8).
+- Consumes: `LiveController` (C7/C8).
 - Produces:
   - `class AppNotesStore(dir: File)` con `fun read(process: String): String`, `fun append(process: String, note: String)` (agrega `"- <nota>\n"`, conserva los últimos 6000 caracteres), `fun clearAll()`. Nombre de archivo: proceso en minúsculas, solo `[a-z0-9._-]`, más `.md`. En producción `File(AppPaths.dataDir, "apps")`.
   - `fun appNotesTools(store: AppNotesStore, foreground: () -> String?): List<Tool>` → `app_notes_read {app?}` y `app_notes_save {note, app?}` (`INFO`; sin `app` usa el programa activo).
@@ -1386,4 +1798,4 @@ git add windows/src desktop/src
 git commit -m "Learn unknown programs: per-app notes and reading help pages"
 ```
 
-**Fin de la Fase C:** en Windows, "enseñame a hacer una máscara de capa en Photoshop" debe marcar el botón, explicarlo y esperar; "¿dónde guardaste lo que aprendiste?" debe responder con las notas.
+**Fin de la Fase D:** en Windows, "enseñame a hacer una máscara de capa en Photoshop" debe marcar el botón, explicarlo y esperar; "¿qué aprendiste de Photoshop?" debe responder con las notas.
