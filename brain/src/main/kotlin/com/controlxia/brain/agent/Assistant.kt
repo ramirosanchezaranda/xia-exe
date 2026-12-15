@@ -64,6 +64,14 @@ class Assistant(
     private val toolGroups: (() -> List<ToolGroup>)? = null,
     /** Corre antes de cada tool ya autorizada: null para seguir, o el motivo para no hacerla. */
     beforeTool: suspend (Tool, ToolCall) -> String? = { _, _ -> null },
+    /**
+     * Modelo (y respaldos) para los pasos en los que está activo un grupo que
+     * usa capturas. Vacío = el mismo de [llmConfigs].
+     */
+    private val screenConfigs: () -> List<LlmConfig> = { emptyList() },
+    /** Si el pedido usa alguna de estas, es una tarea larga y el límite pasa a [maxTaskSteps]. */
+    private val longTaskTools: Set<String> = setOf("computer", "do_steps"),
+    private val maxTaskSteps: Int = 60,
 ) {
 
     /** Permisos y guardia de repeticiones de este asistente (la comparte el `do_steps`). */
@@ -74,6 +82,29 @@ class Assistant(
 
     val memory = ConversationMemory()
     private val mutex = Mutex()
+
+    /** Lo que el usuario agregó mientras se trabaja; se lee al empezar cada paso. */
+    private val steerLock = Any()
+    private val pending = ArrayDeque<String>()
+    private var busy = false
+
+    /**
+     * Le pasa al pedido en curso algo que el usuario agregó ("hacé los números
+     * más grandes"). Devuelve false si no hay ningún pedido corriendo.
+     */
+    fun steer(text: String): Boolean = synchronized(steerLock) {
+        if (!busy || text.isBlank()) return false
+        pending.addLast(text.trim())
+        true
+    }
+
+    private fun takePending(): List<String> = synchronized(steerLock) { pending.toList().also { pending.clear() } }
+
+    /** true si se puede terminar el pedido (no llegó nada nuevo del usuario). */
+    private fun tryFinish(): Boolean = synchronized(steerLock) {
+        if (pending.isEmpty()) busy = false
+        !busy
+    }
 
     suspend fun process(
         command: String,
@@ -115,16 +146,30 @@ class Assistant(
         var claimedText: String? = null
 
         memory.startTurn(command)
+        synchronized(steerLock) {
+            pending.clear()
+            busy = true
+        }
 
         try {
-            repeat(maxSteps) { step ->
+            var step = -1
+            while (true) {
+                step++
+                val limit = if (actions.any { it.tool in longTaskTools }) maxTaskSteps else maxSteps
+                if (step >= limit) break
+                for (extra in takePending()) {
+                    memory.add(ChatMessage(ChatRole.USER, "El usuario agrega mientras trabajás: «$extra»"))
+                    onProgress("Entendido: $extra")
+                }
                 val messages = buildList {
                     add(ChatMessage(ChatRole.SYSTEM, systemPrompt()))
                     addAll(memory.history())
                 }
                 val stepTools = currentTools()
                 val byName = stepTools.associateBy { it.spec.name }
-                val response = completeWithFallback(configs, messages, stepTools.map { it.spec }, onProgress)
+                val visionStep = groups != null && groups.any { it.needsVision && it.id in activeGroups }
+                val stepConfigs = if (visionStep) screenConfigs().ifEmpty { configs } else configs
+                val response = completeWithFallback(stepConfigs, messages, stepTools.map { it.spec }, onProgress)
                 memory.add(response.assistantMessage)
 
                 if (response.toolCalls.isEmpty()) {
@@ -139,8 +184,10 @@ class Assistant(
                         claimedText = text
                         memory.add(ChatMessage(ChatRole.USER, TaskCheck.NUDGE))
                         onProgress("Comprobando…")
-                        return@repeat
+                        continue
                     }
+                    // Si el usuario agregó algo justo al final, se sigue trabajando con eso.
+                    if (!tryFinish()) continue
                     rememberGroups(groups, activeGroups, actions)
                     val spoken = toSpeakable(text).ifBlank { "Listo." }
                     return AssistantReply(spoken, actions)
@@ -186,9 +233,10 @@ class Assistant(
                 }
                 onProgress("Pensando…")
             }
+            val used = if (actions.any { it.tool in longTaskTools }) maxTaskSteps else maxSteps
             val spoken = "Me quedé sin pasos para terminar eso. ¿Lo intentamos de otra forma?"
             memory.add(ChatMessage(ChatRole.ASSISTANT, spoken))
-            return AssistantReply(spoken, actions, error = "Límite de $maxSteps pasos")
+            return AssistantReply(spoken, actions, error = "Límite de $used pasos")
         } catch (e: CancellationException) {
             memory.add(ChatMessage(ChatRole.ASSISTANT, "(pedido cancelado)"))
             throw e
@@ -200,6 +248,11 @@ class Assistant(
             val spoken = "Tuve un problema para procesar eso: ${e.message}"
             memory.add(ChatMessage(ChatRole.ASSISTANT, "(error: ${e.message})"))
             return AssistantReply(spoken, actions, error = e.message)
+        } finally {
+            synchronized(steerLock) {
+                busy = false
+                pending.clear()
+            }
         }
     }
 
