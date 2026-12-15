@@ -37,13 +37,16 @@ class CursorAnimator(
     private val move: (Point) -> Unit,
     private val position: () -> Point,
     private val speed: () -> MouseSpeed,
-    private val stepMs: Int = 8,
 ) {
     suspend fun moveTo(target: Point) {
-        val path = CursorPath.points(position(), target, speed().durationMs, stepMs)
+        val path = CursorPath.points(position(), target, speed().durationMs, STEP_MS)
         path.forEachIndexed { i, p ->
             move(p)
-            if (i < path.lastIndex) delay(stepMs.toLong())
+            if (i < path.lastIndex) delay(STEP_MS.toLong())
         }
+    }
+
+    private companion object {
+        const val STEP_MS = 8
     }
 }

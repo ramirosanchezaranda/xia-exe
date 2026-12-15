@@ -227,6 +227,11 @@ class ScreenShooter(
     /** Coordenadas del modelo → píxeles físicos (para la pizarra). Null si todavía no hubo captura. */
     fun toPhysical(x: Int, y: Int): Point? {
         val p = last?.mapping?.toScreen(x, y) ?: return null
+        return physicalOf(p)
+    }
+
+    /** Pantalla (lógicas) → píxeles físicos. */
+    fun physicalOf(p: Point): Point {
         val s = dpiScale()
         return Point((p.x * s).roundToInt(), (p.y * s).roundToInt())
     }
@@ -240,9 +245,7 @@ class ScreenShooter(
     /** La marca de la última captura que contiene ese punto (en coordenadas del modelo), si hay. */
     fun markAt(x: Int, y: Int): ScreenElement? {
         val shot = last ?: return null
-        val p = shot.mapping.toScreen(x, y)
-        val s = dpiScale()
-        val phys = Point((p.x * s).roundToInt(), (p.y * s).roundToInt())
+        val phys = physicalOf(shot.mapping.toScreen(x, y))
         return shot.marks.filter { Rectangle(it.x, it.y, it.width, it.height).contains(phys) }
             .minByOrNull { it.width.toLong() * it.height }
     }

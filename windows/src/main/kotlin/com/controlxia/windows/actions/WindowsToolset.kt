@@ -3,30 +3,51 @@ package com.controlxia.windows.actions
 import com.controlxia.brain.tools.Tool
 import com.controlxia.brain.tools.ToolGroup
 import com.controlxia.windows.platform.PowerShellHost
+import com.controlxia.windows.platform.Win32
+import com.controlxia.windows.screen.CoordinateMode
+import com.controlxia.windows.screen.ScreenShooter
 import kotlinx.coroutines.CoroutineScope
+import java.awt.GraphicsEnvironment
+import java.awt.Rectangle
 import java.awt.Robot
 
 /**
  * Todas las acciones de Windows, agrupadas: en cada pedido el cerebro manda
  * al modelo solo los grupos que corresponden a lo que se dijo.
  */
-class WindowsToolset(shell: PowerShellHost, scope: CoroutineScope, val timers: TimerService) {
+class WindowsToolset(
+    shell: PowerShellHost,
+    scope: CoroutineScope,
+    val timers: TimerService,
+    mouseSpeed: () -> MouseSpeed = { MouseSpeed.FAST },
+    coordinateMode: () -> CoordinateMode = { CoordinateMode.PIXELS },
+) {
 
-    private val robot by lazy { Robot().apply { autoDelay = 20 } }
+    /** Sin demora automática: el mouse animado necesita pasos cortos. */
+    private val robot by lazy { Robot().apply { autoDelay = 0 } }
 
     val apps = AppTools(shell)
-    val screen = ScreenCapture { robot }
     val control = ScreenControl(shell)
     val volume = VolumeTools(shell)
     val power = PowerTools(shell, scope)
-    private val input = InputTools({ robot }, screen)
+
+    val input: InputDriver = RobotInputDriver { robot }
+    val animator = CursorAnimator(input::move, input::position, mouseSpeed)
+    val shooter = ScreenShooter(
+        grab = { robot.createScreenCapture(it) },
+        bounds = { Win32.foregroundMonitorBounds() ?: primaryBounds() },
+        elements = { control.read().elements },
+        dpiScale = { primaryScale() },
+    )
+    val computer = ComputerTool(shooter, input, animator, coordinateMode)
+    private val typing = InputTools(input)
 
     val all: List<Tool> by lazy { groups(vision = true).flatMap { it.tools } }
 
-    /** Grupos de herramientas. Sin [vision], no se ofrecen capturas ni mouse por coordenadas. */
+    /** Grupos de herramientas. Sin [vision], no se ofrece `computer` (capturas y mouse por coordenadas). */
     fun groups(vision: Boolean, extra: List<ToolGroup> = emptyList()): List<ToolGroup> {
         val byName = (InfoTools.all() + apps.all() + WebTools.all() + volume.all() + timers.tools() + power.all() +
-            screen.tools() + input.all() + control.tools() + WindowManager.tools() + Shortcuts.tools()).associateBy { it.spec.name }
+            listOf(computer) + typing.all() + control.tools() + WindowManager.tools() + Shortcuts.tools()).associateBy { it.spec.name }
         fun pick(vararg names: String) = names.mapNotNull { byName[it] }
             .filter { vision || it.spec.name !in VISION_TOOLS }
         return listOf(
@@ -47,9 +68,11 @@ class WindowsToolset(shell: PowerShellHost, scope: CoroutineScope, val timers: T
                 pick("screen_read", "screen_tap", "screen_type", "app_command"),
             ),
             ToolGroup(
-                "pantalla", "mirar la pantalla y usar mouse y teclado libremente",
-                listOf("pantalla", "mira", "ves", "mouse", "raton", "tecla", "teclado", "atajo", "scroll", "arrastra"),
-                pick("look_at_screen", "mouse_click", "mouse_move", "scroll", "type_text", "press_keys"),
+                "pantalla", "ver la pantalla y usar mouse y teclado como una persona: clics, arrastrar, dibujar, atajos y juegos",
+                listOf("pantalla", "mira", "ves", "mouse", "raton", "clic", "arrastra", "dibuja", "pinta", "juga", "flecha",
+                    "tecla", "teclado", "atajo", "scroll"),
+                pick(ComputerTool.NAME, "type_text", "press_keys"),
+                needsVision = true,
             ),
             ToolGroup(
                 "recordatorios", "recordatorios y temporizadores pendientes",
@@ -65,6 +88,14 @@ class WindowsToolset(shell: PowerShellHost, scope: CoroutineScope, val timers: T
     }
 
     companion object {
-        val VISION_TOOLS = setOf("look_at_screen", "mouse_click", "mouse_move")
+        val VISION_TOOLS = setOf(ComputerTool.NAME)
+
+        private fun primaryBounds(): Rectangle =
+            GraphicsEnvironment.getLocalGraphicsEnvironment().defaultScreenDevice.defaultConfiguration.bounds
+
+        /** Escala de Windows del monitor principal: la que usa Robot para todo el escritorio. */
+        private fun primaryScale(): Double = runCatching {
+            GraphicsEnvironment.getLocalGraphicsEnvironment().defaultScreenDevice.defaultConfiguration.defaultTransform.scaleX
+        }.getOrDefault(1.0)
     }
 }

@@ -1,6 +1,7 @@
 package com.controlxia.windows.assistant
 
 import com.controlxia.brain.agent.Assistant
+import com.controlxia.brain.llm.LlmProviderType
 import com.controlxia.brain.tools.Confirmer
 import com.controlxia.windows.actions.ScheduledAlert
 import com.controlxia.windows.actions.TimerService
@@ -38,6 +39,7 @@ import com.controlxia.windows.phone.PhoneLink
 import com.controlxia.windows.phone.PhoneProtocol
 import com.controlxia.windows.platform.Win32
 import com.controlxia.windows.config.SttEngine
+import com.controlxia.windows.screen.CoordinateMode
 import com.controlxia.windows.voice.CloudWhisper
 import com.controlxia.windows.voice.LocalWhisper
 import com.controlxia.windows.voice.Transcriber
@@ -128,7 +130,11 @@ class AssistantController(
     private val mic = Microphone()
     private val hotkey = GlobalHotkey { activate() }
     val timers = TimerService(scope)
-    private val toolset = WindowsToolset(shell, scope, timers)
+    private val toolset = WindowsToolset(
+        shell, scope, timers,
+        mouseSpeed = { settings.current.mouseSpeed },
+        coordinateMode = { screenCoordinateMode() },
+    )
     val mcp = McpManager(settings, secrets, scope) { toolset.apps.apps().map { it.name } }
     private var numbersJob: Job? = null
     private val direct = DirectRunner(
@@ -276,6 +282,10 @@ class AssistantController(
      * Grupos de herramientas para el modelo: los de Windows, uno por cada
      * programa conectado por MCP y el de integraciones.
      */
+    /** Gemini da coordenadas de 0 a 999 (como su computer use); el resto, píxeles de la captura. */
+    private fun screenCoordinateMode(): CoordinateMode =
+        if (llm.activeChain().firstOrNull()?.type == LlmProviderType.GEMINI) CoordinateMode.NORMALIZED_1000 else CoordinateMode.PIXELS
+
     private fun toolGroups(): List<ToolGroup> {
         val primary = llm.activeChain().firstOrNull()
         // Sin visión, el modelo no puede ver capturas: ni se le ofrecen ni el mouse por coordenadas.
@@ -689,11 +699,12 @@ class AssistantController(
             Para preguntas generales respondé vos mismo en una o dos frases. No inventes acciones que no
             tenés; si algo no se puede, decilo.
 
-            Para manejar la pantalla con el mouse y el teclado: primero usá look_at_screen, ubicá el
-            elemento en la captura y usá esas coordenadas en mouse_click; después de cada paso importante
-            volvé a mirar la pantalla para comprobar. Si podés resolverlo con un atajo de teclado o con una
-            herramienta directa (open_app, open_url), preferí eso. Nunca borres archivos ni envíes mensajes
-            o compras sin que el usuario lo haya pedido explícitamente.
+            Para usar programas: si los botones tienen nombre, preferí screen_read y screen_tap, que son más
+            rápidos y exactos. Para dibujar, arrastrar, jugar o tocar cosas sin nombre, usá computer: mirá la
+            captura, usá element si hay una marca con número o coordenadas x,y. Después de cada acción recibís
+            una captura nueva. Seguí hasta terminar toda la tarea sin pedir permiso para cada paso. Si podés
+            resolverlo con un atajo de teclado o con una herramienta directa (open_app, open_url), preferí eso.
+            Nunca borres archivos ni envíes mensajes o compras sin que el usuario lo haya pedido explícitamente.
 
             Hacé las cosas vos con las herramientas: no le expliques al usuario los pasos para que los haga él.
             Para manejar un programa sin ver la pantalla, usá screen_read (lista numerada de botones y campos de

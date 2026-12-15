@@ -18,6 +18,8 @@ data class ToolGroup(
     val tools: List<Tool>,
     /** Siempre disponible (lo básico: hora, abrir programas, volumen…). */
     val alwaysOn: Boolean = false,
+    /** Sus herramientas usan capturas: conviene un modelo que vea imágenes. */
+    val needsVision: Boolean = false,
 )
 
 /** Elige qué grupos van en cada pedido. */

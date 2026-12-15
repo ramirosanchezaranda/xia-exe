@@ -46,6 +46,12 @@ class SchemaBuilder {
             put("description", description)
         }
 
+    fun number(name: String, description: String, required: Boolean = false) =
+        prop(name, required) {
+            put("type", "number")
+            put("description", description)
+        }
+
     fun boolean(name: String, description: String, required: Boolean = false) =
         prop(name, required) {
             put("type", "boolean")

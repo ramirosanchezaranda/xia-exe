@@ -6,7 +6,7 @@ import com.controlxia.brain.tools.PermissionPolicy
 import com.controlxia.windows.actions.AppEntry
 import com.controlxia.windows.actions.AppTools
 import com.controlxia.windows.actions.InfoTools
-import com.controlxia.windows.actions.InputTools
+import com.controlxia.windows.actions.parseKeys
 import com.controlxia.windows.actions.TimerService
 import com.controlxia.windows.actions.WebTools
 import com.controlxia.windows.config.AppSettings
@@ -92,9 +92,9 @@ class WindowsLogicTest {
         assertEquals(0x0008 to 0x70, GlobalHotkey.parse("win+F1"))
         assertNull(GlobalHotkey.parse("X"))
         assertNull(GlobalHotkey.parse("Ctrl+Foo"))
-        assertEquals(listOf(KeyEvent.VK_CONTROL, KeyEvent.VK_S), InputTools.parseKeys("ctrl+s"))
-        assertEquals(listOf(KeyEvent.VK_WINDOWS, KeyEvent.VK_D), InputTools.parseKeys("Win + D"))
-        assertNull(InputTools.parseKeys("ctrl+banana"))
+        assertEquals(listOf(KeyEvent.VK_CONTROL, KeyEvent.VK_S), parseKeys("ctrl+s"))
+        assertEquals(listOf(KeyEvent.VK_WINDOWS, KeyEvent.VK_D), parseKeys("Win + D"))
+        assertNull(parseKeys("ctrl+banana"))
     }
 
     @Test
@@ -185,7 +185,8 @@ class WindowsLogicTest {
     fun `valores por defecto de la v1`() {
         val s = AppSettings()
         assertEquals("Ctrl+Alt+X", s.hotkey)
-        assertEquals(PermissionPolicy.ASK, s.policy(ActionCategory.INPUT_CONTROL))
+        assertEquals(PermissionPolicy.ALLOW, s.policy(ActionCategory.INPUT_CONTROL))
+        assertEquals(PermissionPolicy.ASK, s.policy(ActionCategory.SENSITIVE))
         assertEquals(PermissionPolicy.ASK, s.policy(ActionCategory.POWER))
         assertEquals(PermissionPolicy.ALLOW, s.policy(ActionCategory.OPEN_APPS))
     }

@@ -8,8 +8,9 @@ enum class PermissionPolicy(val displayName: String) {
 }
 
 /**
- * Tipos de acción agrupados por riesgo. La política por defecto es la de la
- * v1: las acciones destructivas o que entregan control de la PC preguntan.
+ * Tipos de acción agrupados por riesgo. Por defecto el agente trabaja sin
+ * preguntar cada clic (ver la pantalla y usar mouse y teclado están
+ * permitidos); lo destructivo o delicado pregunta.
  */
 enum class ActionCategory(
     val displayName: String,
@@ -24,8 +25,8 @@ enum class ActionCategory(
     TIMERS("Temporizadores", "Temporizadores y recordatorios", PermissionPolicy.ALLOW),
     LOCK_SCREEN("Bloqueo y pantalla", "Bloquear la PC y apagar la pantalla", PermissionPolicy.ALLOW),
     POWER("Energía", "Suspender, reiniciar y apagar", PermissionPolicy.ASK),
-    SCREEN_READ("Ver la pantalla", "Sacar una captura y enviarla al LLM", PermissionPolicy.ASK),
-    INPUT_CONTROL("Mouse y teclado", "Mover el mouse, hacer clic y escribir", PermissionPolicy.ASK),
+    SCREEN_READ("Ver la pantalla", "Sacar capturas y enviarlas al LLM para que vea qué hay", PermissionPolicy.ALLOW),
+    INPUT_CONTROL("Mouse y teclado", "Mover el mouse, hacer clic, arrastrar y escribir", PermissionPolicy.ALLOW),
     SCREEN_CONTROL("Controlar programas", "Tocar botones y escribir en la ventana activa por accesibilidad", PermissionPolicy.ALLOW),
     PROGRAM_READ("Programas (MCP): consultar", "Herramientas de programas que solo leen", PermissionPolicy.ALLOW),
     PROGRAM_CHANGE("Programas (MCP): cambiar", "Herramientas de programas que crean, editan o borran", PermissionPolicy.ASK),
