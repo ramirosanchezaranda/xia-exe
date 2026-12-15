@@ -29,6 +29,8 @@ class OpenAiRealtimeSession(
     private val lock = Any()
     private val pendingCalls = mutableSetOf<String>()
     private var responseDone = false
+    /** Hay una respuesta en curso (entre response.created y response.done). */
+    private var responseActive = false
     private var needsResponse = false
     @Volatile private var lastFrameAt = Long.MIN_VALUE
 
@@ -70,6 +72,7 @@ class OpenAiRealtimeSession(
     override fun onNewConnection() = synchronized(lock) {
         pendingCalls.clear()
         responseDone = false
+        responseActive = false
         needsResponse = false
     }
 
@@ -95,7 +98,11 @@ class OpenAiRealtimeSession(
 
     override fun sendText(text: String) {
         send(userItem(buildJsonObject { put("type", "input_text"); put("text", text) }))
-        send(buildJsonObject { put("type", "response.create") })
+        synchronized(lock) {
+            // Con una respuesta en curso (o resultados por entregar) un response.create se pisa con ella: se pide al terminar.
+            if (responseActive || pendingCalls.isNotEmpty()) needsResponse = true
+            else send(buildJsonObject { put("type", "response.create") })
+        }
     }
 
     override fun sendToolResult(id: String, name: String, result: ToolResult) {
@@ -135,7 +142,7 @@ class OpenAiRealtimeSession(
     override fun onServerMessage(msg: JsonObject) {
         when (msg["type"].text()) {
             "session.updated" -> markReady()
-            "response.created" -> synchronized(lock) { responseDone = false }
+            "response.created" -> synchronized(lock) { responseDone = false; responseActive = true }
             "response.output_audio.delta" -> {
                 runCatching { Base64.getDecoder().decode(msg["delta"].text()) }.getOrNull()
                     ?.let { channel.trySend(LiveEvent.AudioOut(it)) }
@@ -166,12 +173,21 @@ class OpenAiRealtimeSession(
                 channel.trySend(LiveEvent.TurnComplete)
                 synchronized(lock) {
                     responseDone = true
+                    responseActive = false
                     respondIfReady()
                 }
             }
             "error" -> {
-                val message = ((msg["error"] as? JsonObject)?.get("message")).text().ifBlank { "Error del servidor" }
-                if (isConnecting) failConnect(message) else channel.trySend(LiveEvent.Failed(message, retryable = false))
+                val error = msg["error"] as? JsonObject
+                val message = error?.get("message").text().ifBlank { "Error del servidor" }
+                val type = error?.get("type").text()
+                val code = error?.get("code").text()
+                when {
+                    isConnecting -> failConnect(message)
+                    // Un pedido suelto que no pudo (ej. ya había una respuesta en curso): la sesión sigue sana.
+                    type == "invalid_request_error" || code in RECOVERABLE_CODES -> Unit
+                    else -> channel.trySend(LiveEvent.Failed(message, retryable = type == "server_error"))
+                }
             }
         }
     }
@@ -179,5 +195,8 @@ class OpenAiRealtimeSession(
     companion object {
         const val SAMPLE_RATE = 24_000
         const val MAX_FRAME_BYTES = 700_000
+        private val RECOVERABLE_CODES = setOf(
+            "conversation_already_has_active_response", "response_cancel_not_active", "input_audio_buffer_commit_empty",
+        )
     }
 }

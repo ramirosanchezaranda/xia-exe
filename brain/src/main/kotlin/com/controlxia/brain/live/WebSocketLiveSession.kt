@@ -55,7 +55,13 @@ abstract class WebSocketLiveSession(
 
     protected val isConnecting: Boolean get() = ready?.isCompleted == false
 
+    /**
+     * Manda un mensaje por el socket actual. Mientras se conecta (o reconecta) no manda nada:
+     * lo que se mandara antes del primer mensaje de configuración lo rechaza el servidor, y
+     * el audio de esos instantes ya no sirve.
+     */
     protected fun send(message: JsonObject) {
+        if (isConnecting) return
         socket?.send(message.toString())
     }
 

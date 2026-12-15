@@ -8,6 +8,7 @@ import com.controlxia.brain.live.Pcm
 import com.controlxia.brain.llm.ToolSpec
 import com.controlxia.brain.tools.ToolResult
 import com.controlxia.brain.tools.schema
+import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.take
 import kotlinx.coroutines.flow.toList
@@ -67,6 +68,22 @@ class GeminiLiveTest {
         assertTrue("googleSearch" in first["tools"]!!.jsonArray[1].jsonObject)
         assertTrue("inputAudioTranscription" in first && "contextWindowCompression" in first)
         assertEquals("k", server.takeRequest().getHeader("x-goog-api-key"))
+        s.close()
+    }
+
+    @Test fun `nothing is sent while reconnecting before the setup`() = runBlocking {
+        val s = GeminiLiveSession(OkHttpClient(), start())
+        s.connect(setup); received.take()
+        start { ws -> Thread { Thread.sleep(400); ws.send("""{"setupComplete":{}}""") }.start() }
+        val again = async(kotlinx.coroutines.Dispatchers.IO) { s.reconnect() }
+        delay(150)
+        s.sendAudio(shortArrayOf(1, 2))
+        s.sendToolResult("c1", "screen_tap", ToolResult("ok"))
+        again.await()
+        assertTrue("setup" in received.poll(2, SECONDS)!!)            // lo primero que ve el servidor es la configuración
+        assertNull(received.poll(300, MILLISECONDS))                  // y el audio y el resultado de esos instantes se descartaron
+        s.sendAudio(shortArrayOf(3))
+        assertTrue("realtimeInput" in received.poll(2, SECONDS)!!)    // ya conectado, vuelve a andar
         s.close()
     }
 

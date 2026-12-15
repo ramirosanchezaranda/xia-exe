@@ -8,6 +8,7 @@ import com.controlxia.brain.tools.ToolResult
 import com.controlxia.brain.tools.schema
 import kotlinx.coroutines.flow.take
 import kotlinx.coroutines.flow.toList
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.Json
@@ -127,6 +128,39 @@ class OpenAiRealtimeTest {
         s.sendToolResult("c1", "a", ToolResult("uno"))
         assertEquals("function_call_output", received.poll(2, SECONDS)!!.path("item").str("type"))
         assertNull(received.poll(300, MILLISECONDS))          // la respuesta anterior todavía no terminó
+        s.close()
+    }
+
+    @Test fun `a request error keeps the session and a server error fails it`() = runBlocking {
+        val s = session(onUpdate = { ws ->
+            ws.send("""{"type":"session.updated"}""")
+            ws.send("""{"type":"error","error":{"type":"invalid_request_error","code":"conversation_already_has_active_response","message":"ya hay una respuesta"}}""")
+            ws.send("""{"type":"error","error":{"type":"server_error","message":"se cayó"}}""")
+        })
+        s.connect(setup)
+        val first = withTimeout(5_000) { s.events.take(1).toList() }
+        assertEquals(listOf<LiveEvent>(LiveEvent.Failed("se cayó", retryable = true)), first)   // el primero se ignoró
+        s.close()
+    }
+
+    @Test fun `text waits for the running response before asking for another`() = runBlocking {
+        val s = session(onUpdate = { ws ->
+            ws.send("""{"type":"session.updated"}""")
+            ws.send("""{"type":"response.created"}""")
+        })
+        s.connect(setup); received.take()
+        delay(200)
+        s.sendText("(Aviso) terminó la tarea")
+        assertEquals("conversation.item.create", received.poll(2, SECONDS)!!.str("type"))
+        assertNull(received.poll(300, MILLISECONDS))          // hay una respuesta en curso: no se pide otra todavía
+        s.close()
+    }
+
+    @Test fun `text asks right away when nothing is running`() = runBlocking {
+        val s = session(); s.connect(setup); received.take()
+        s.sendText("hola")
+        assertEquals("conversation.item.create", received.poll(2, SECONDS)!!.str("type"))
+        assertEquals("response.create", received.poll(2, SECONDS)!!.str("type"))
         s.close()
     }
 
