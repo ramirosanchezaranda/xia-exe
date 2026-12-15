@@ -50,7 +50,15 @@ class WindowsToolset(
     val all: List<Tool> by lazy { groups(vision = true).flatMap { it.tools } }
 
     /** Grupos de herramientas. Sin [vision], no se ofrece `computer` (capturas y mouse por coordenadas). */
-    fun groups(vision: Boolean, extra: List<ToolGroup> = emptyList(), steps: Tool? = null): List<ToolGroup> {
+    fun groups(
+        vision: Boolean,
+        extra: List<ToolGroup> = emptyList(),
+        steps: Tool? = null,
+        /** Notas por programa: van con las herramientas de manejar programas. */
+        programTools: List<Tool> = emptyList(),
+        /** Herramientas de uso general que se suman al grupo básico (leer páginas web). */
+        basicTools: List<Tool> = emptyList(),
+    ): List<ToolGroup> {
         val byName = (InfoTools.all() + apps.all() + WebTools.all() + volume.all() + timers.tools() + power.all() +
             listOf(computer) + typing.all() + control.tools() + WindowManager.tools() + Shortcuts.tools()).associateBy { it.spec.name }
         fun pick(vararg names: String) = names.mapNotNull { byName[it] }
@@ -58,7 +66,7 @@ class WindowsToolset(
         return listOf(
             ToolGroup(
                 "basico", "hora, abrir programas, carpetas y páginas, volumen, música y temporizador", emptyList(),
-                pick("get_time", "get_date", "open_app", "open_folder", "open_url", "web_search", "volume", "media_control", "set_timer", "switch_to_window"),
+                pick("get_time", "get_date", "open_app", "open_folder", "open_url", "web_search", "volume", "media_control", "set_timer", "switch_to_window") + basicTools,
                 alwaysOn = true,
             ),
             ToolGroup(
@@ -70,13 +78,13 @@ class WindowsToolset(
                 "programa", "tocar botones, escribir en campos y usar comandos (pestañas, guardar, copiar) en el programa activo",
                 listOf("toca", "toque", "clic", "click", "boton", "campo", "escribi", "escribe", "pestana", "guarda", "copia", "pega", "corta", "deshace",
                     "rehace", "selecciona", "negrita", "cursiva", "subraya", "recarga", "atras", "adelante", "zoom", "menu", "numero", "completa", "busca en", "marca"),
-                pick("screen_read", "screen_tap", "screen_type", "app_command") + listOfNotNull(steps),
+                pick("screen_read", "screen_tap", "screen_type", "app_command") + listOfNotNull(steps) + programTools,
             ),
             ToolGroup(
                 "pantalla", "ver la pantalla y usar mouse y teclado como una persona: clics, arrastrar, dibujar, atajos y juegos",
                 listOf("pantalla", "mira", "ves", "mouse", "raton", "clic", "arrastra", "dibuja", "pinta", "juga", "flecha",
                     "tecla", "teclado", "atajo", "scroll"),
-                pick(ComputerTool.NAME, "type_text", "press_keys") + listOfNotNull(steps),
+                pick(ComputerTool.NAME, "type_text", "press_keys") + listOfNotNull(steps) + programTools,
                 needsVision = true,
             ),
             ToolGroup(

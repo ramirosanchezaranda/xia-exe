@@ -10,11 +10,14 @@ import com.controlxia.brain.llm.LlmProviderType
 import com.controlxia.brain.tools.Confirmer
 import com.controlxia.windows.actions.ComputerTool
 import com.controlxia.windows.actions.ScheduledAlert
+import com.controlxia.windows.actions.WebPageReader
+import com.controlxia.windows.actions.WindowManager
 import com.controlxia.windows.actions.TimerService
 import com.controlxia.windows.actions.WindowsToolset
 import com.controlxia.windows.audio.AudioSink
 import com.controlxia.windows.audio.Chime
 import com.controlxia.windows.audio.Microphone
+import com.controlxia.windows.config.AppPaths
 import com.controlxia.windows.config.AppSettings
 import com.controlxia.windows.config.HistoryEntry
 import com.controlxia.windows.config.HistoryStore
@@ -52,6 +55,7 @@ import com.controlxia.windows.input.DoubleEscDetector
 import com.controlxia.windows.input.InputHooks
 import com.controlxia.windows.input.UI_CATEGORIES
 import com.controlxia.windows.input.UserActivity
+import com.controlxia.windows.live.AppNotesStore
 import com.controlxia.windows.live.AudioPlayer
 import com.controlxia.windows.live.FrameSource
 import com.controlxia.windows.live.JobTaskBackend
@@ -63,6 +67,7 @@ import com.controlxia.windows.live.LiveUi
 import com.controlxia.windows.live.LiveUsage
 import com.controlxia.windows.live.ScreenFeed
 import com.controlxia.windows.live.WindowsLiveAudio
+import com.controlxia.windows.live.appNotesTools
 import com.controlxia.windows.live.waitForUserTool
 import com.controlxia.windows.screen.CoordinateMode
 import com.controlxia.windows.voice.CloudWhisper
@@ -173,6 +178,16 @@ class AssistantController(
             onAgentActs()
         },
     )
+    /** Lo que el agente aprendió de cada programa; se puede borrar desde la configuración. */
+    private val appNotes = AppNotesStore(java.io.File(AppPaths.dataDir, "apps"))
+    private val notesTools: List<Tool> by lazy { appNotesTools(appNotes) { foregroundProcess() } }
+    private val readWebPage: Tool by lazy { WebPageReader(HttpJson.client).tool() }
+
+    private fun foregroundProcess(): String? = WindowManager.active()?.process
+
+    /** Olvida todo lo que el agente anotó de los programas. */
+    fun clearAppNotes() = appNotes.clearAll()
+
     /** Enseñar: el agente espera a que el usuario haga él la acción y cuenta qué cambió. */
     private val waitForUser: Tool by lazy {
         waitForUserTool(activity, { runCatching { toolset.control.read() }.getOrNull() }, System::currentTimeMillis)
@@ -388,6 +403,8 @@ class AssistantController(
         onExchange = { user, model -> recordLiveExchange(user, model) },
         bargeInLevel = { settings.current.live.bargeInLevel },
         tasks = liveTasks,
+        notes = appNotes::read,
+        foreground = ::foregroundProcess,
     )
 
     val liveUi: StateFlow<LiveUi> get() = live.ui
@@ -625,7 +642,7 @@ class AssistantController(
                 "ensename", "explicame", "donde esta", "donde queda", "como se hace", "como hago"),
             boardTools + waitForUser,
         )
-        return toolset.groups(vision, mcp.toolGroups() + integrations + pizarra, steps)
+        return toolset.groups(vision, mcp.toolGroups() + integrations + pizarra, steps, programTools = notesTools, basicTools = listOf(readWebPage))
     }
 
     // ------------------------------------------------------------ Teléfono
@@ -1154,6 +1171,7 @@ class AssistantController(
             Para varias acciones seguidas en el mismo programa usá do_steps en una sola llamada.
             Si te piden mostrar ideas o pasos en pantalla, usá overlay_card y tildá cada viñeta con overlay_check a medida que la hacés.
             Si te piden que les enseñes ("enseñame", "mostrame cómo", "dónde está"), no lo hagas vos: marcá el control con overlay_mark (con número de paso), explicalo en una frase y llamá wait_for_user. Seguí con el próximo paso cuando vuelva.
+            Si no conocés el programa: primero app_notes_read; después screen_read para ver menús y botones; si hace falta, read_web_page con la ayuda oficial. Cuando aprendas dónde está algo o un atajo útil, guardalo con app_notes_save.
             Si el usuario agrega algo mientras trabajás, tenelo en cuenta desde el paso siguiente.
             ${if (hasVision()) "" else NO_VISION_NOTE}
             Nunca borres archivos ni envíes mensajes o compras sin que el usuario lo haya pedido explícitamente.

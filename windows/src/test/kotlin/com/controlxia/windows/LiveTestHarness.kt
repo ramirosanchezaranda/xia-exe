@@ -79,6 +79,8 @@ fun TestScope.harness(
     frames: FrameSource? = null,
     remainingSeconds: Long = 3_600,
     tasks: TaskBackend? = null,
+    notes: (String) -> String = { "" },
+    foreground: () -> String? = { null },
 ): Harness {
     val session = FakeSession(continuous)
     val audio = FakeAudio()
@@ -102,6 +104,8 @@ fun TestScope.harness(
         board = OverlayBoard { testScheduler.currentTime },
         onExchange = { u, m -> h.exchanges += u to m },
         tasks = tasks,
+        notes = notes,
+        foreground = foreground,
     )
     h = Harness(controller, session, audio, confirmer)
     return h

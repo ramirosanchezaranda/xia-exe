@@ -46,6 +46,11 @@ class TeachTest {
         )
     }
 
+    @Test fun `learning rules are in the live prompt`() {
+        val p = LivePrompt.build("Xia", "", sendScreen = true)
+        assertTrue(p.contains("app_notes_read")); assertTrue(p.contains("app_notes_save")); assertTrue(p.contains("read_web_page"))
+    }
+
     @Test fun `teach rules are in the live prompt`() {
         val p = LivePrompt.build("Xia", "", sendScreen = true)
         assertTrue(p.contains("wait_for_user")); assertTrue(p.contains("overlay_mark"))

@@ -11,6 +11,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -139,6 +140,27 @@ fun LiveSection(app: AppContext) {
         modifier = Modifier.fillMaxWidth(),
     )
     Hint("Se suman al comportamiento del agente, también en el modo normal. Ej.: «Tratame de vos y hablá corto».")
+
+    SectionLabel("Lo aprendido de los programas")
+    Hint("Cuando el agente aprende dónde está algo o un atajo de un programa, lo anota para la próxima vez. Quedan en tu PC.")
+    ForgetNotesButton(app)
+}
+
+/** Borrar todas las notas de los programas, con una confirmación. */
+@Composable
+private fun ForgetNotesButton(app: AppContext) {
+    var confirming by remember { mutableStateOf(false) }
+    var done by remember { mutableStateOf(false) }
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        if (confirming) {
+            Text("¿Borrar todo lo aprendido?", style = MaterialTheme.typography.bodyMedium)
+            TextButton(onClick = { app.controller.clearAppNotes(); confirming = false; done = true }) { Text("Sí, borrar") }
+            TextButton(onClick = { confirming = false }) { Text(Texts.NO) }
+        } else {
+            OutlinedButton(onClick = { confirming = true; done = false }) { Text("Borrar lo aprendido de los programas") }
+            if (done) Text("  Listo", style = MaterialTheme.typography.bodySmall, color = Green)
+        }
+    }
 }
 
 /** La clave se reutiliza de la del proveedor en Cerebro (LLM): acá solo se muestra y se puede cargar si falta. */

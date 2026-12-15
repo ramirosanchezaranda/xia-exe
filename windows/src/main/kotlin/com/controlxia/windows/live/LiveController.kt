@@ -92,6 +92,10 @@ class LiveController(
     private val bargeInLevel: () -> Int = { 1_800 },
     /** Quien hace las tareas largas (do_task); null = no se ofrecen. */
     private val tasks: TaskBackend? = null,
+    /** Lo que el agente anotó de un programa (por nombre de proceso); se le muestra al volver a usarlo. */
+    private val notes: (String) -> String = { "" },
+    /** Nombre del programa que está en primer plano; null si no se sabe. */
+    private val foreground: () -> String? = { null },
 ) {
     private val _ui = MutableStateFlow(LiveUi())
     val ui: StateFlow<LiveUi> = _ui.asStateFlow()
@@ -100,6 +104,7 @@ class LiveController(
     @Volatile private var frames: FrameSource? = null
     /** Lo que va haciendo la tarea en segundo plano; se muestra cuando no hay otra cosa más urgente. */
     @Volatile private var taskStatus = ""
+    private var lastNotesApp: String? = null
     val isActive: Boolean get() = active
 
     /** La puerta de herramientas de esta sesión (también la usa el do_steps del modo en vivo). */
@@ -187,6 +192,7 @@ class LiveController(
         val wasActive = active
         active = false
         taskStatus = ""
+        lastNotesApp = null
         tasks?.stop()
         jobs.forEach { it.cancel() }
         jobs.clear()
@@ -386,7 +392,7 @@ class LiveController(
         setState(LiveState.ACTING, tool?.progressText(call.arguments).orEmpty())
         val job = scope.launch {
             val outcome = gate.run(tool, LlmToolCall(call.id, call.name, call.arguments), onProgress = { text -> setState(LiveState.ACTING, text) })
-            reply(call, outcome.result)
+            reply(call, withNotes(call.name, outcome.result))
         }
         running = call.id to job
         job.join()
@@ -395,6 +401,17 @@ class LiveController(
         // Sin video continuo, el modelo ve cómo quedó la pantalla recién después de cada acción sobre ella.
         if (active && tool != null && tool.categoryFor(call.arguments) in UI_CATEGORIES) scheduleFrame()
         if (queued == 0 && active) setState(LiveState.LISTENING)
+    }
+
+    /** Si el programa en primer plano cambió y el agente tiene notas de él, se las suma al resultado. */
+    private fun withNotes(toolName: String, result: ToolResult): ToolResult {
+        if (toolName.startsWith("app_notes")) return result
+        val app = runCatching(foreground).getOrNull()?.lowercase()?.takeIf { it.isNotBlank() } ?: return result
+        if (app == lastNotesApp) return result
+        lastNotesApp = app
+        val text = runCatching { notes(app) }.getOrDefault("").trim()
+        if (text.isEmpty()) return result
+        return result.copy(text = result.text + "\n\nNotas guardadas sobre $app:\n$text")
     }
 
     // ------------------------------------------------------------------ Confirmaciones, pantalla y tiempo

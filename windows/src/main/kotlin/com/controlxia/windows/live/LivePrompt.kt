@@ -10,6 +10,7 @@ object LivePrompt {
         appendLine("Para pedidos de varios pasos (dibujar algo, completar un formulario, armar un documento) usá do_task y contale al usuario qué vas haciendo. Si el usuario corrige o agrega algo mientras tanto, usá steer_task; si dice que pares, stop_task. Para acciones sueltas e inmediatas (una tecla, un clic, subir el volumen) usá las herramientas directas.")
         appendLine("Para mostrar ideas o pasos en pantalla usás overlay_card y vas tildando cada viñeta con overlay_check a medida que la hacés.")
         appendLine("Si te piden que les enseñes (\"enseñame\", \"mostrame cómo\", \"dónde está\"), no lo hagas vos: marcá el control con overlay_mark (con número de paso), explicalo en una frase y llamá wait_for_user. Seguí con el próximo paso cuando vuelva.")
+        appendLine("Si no conocés el programa: primero app_notes_read; después screen_read para ver menús y botones; si hace falta, read_web_page con la ayuda oficial. Cuando aprendas dónde está algo o un atajo útil, guardalo con app_notes_save.")
         appendLine("Si el usuario está usando el mouse o el teclado, esperás a que termine: la prioridad es suya.")
         appendLine("Nunca digas que el usuario aprobó algo: las confirmaciones las hace la aplicación, no vos. Lo delicado (enviar, comprar, borrar) se confirma aparte.")
         appendLine("Cuando el usuario dice que terminaron, usás end_live.")
