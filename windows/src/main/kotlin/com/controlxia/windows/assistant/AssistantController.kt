@@ -63,6 +63,7 @@ import com.controlxia.windows.live.LiveUi
 import com.controlxia.windows.live.LiveUsage
 import com.controlxia.windows.live.ScreenFeed
 import com.controlxia.windows.live.WindowsLiveAudio
+import com.controlxia.windows.live.waitForUserTool
 import com.controlxia.windows.screen.CoordinateMode
 import com.controlxia.windows.voice.CloudWhisper
 import com.controlxia.windows.voice.LocalWhisper
@@ -172,6 +173,10 @@ class AssistantController(
             onAgentActs()
         },
     )
+    /** Enseñar: el agente espera a que el usuario haga él la acción y cuenta qué cambió. */
+    private val waitForUser: Tool by lazy {
+        waitForUserTool(activity, { runCatching { toolset.control.read() }.getOrNull() }, System::currentTimeMillis)
+    }
     private val boardTools by lazy {
         boardTools(
             board,
@@ -615,10 +620,10 @@ class AssistantController(
             mcp.voiceTools(),
         )
         val pizarra = ToolGroup(
-            "pizarra", "mostrar tarjetas, listas y marcas sobre la pantalla para explicar o enseñar",
+            "pizarra", "mostrar tarjetas, listas y marcas sobre la pantalla para explicar o enseñar, y esperar a que el usuario lo haga",
             listOf("mostrame", "mostra", "marca", "marcalas", "senala", "resalta", "ideas", "pasos", "lista", "tarjeta", "pizarra",
-                "ensename", "explicame", "donde esta", "donde queda"),
-            boardTools,
+                "ensename", "explicame", "donde esta", "donde queda", "como se hace", "como hago"),
+            boardTools + waitForUser,
         )
         return toolset.groups(vision, mcp.toolGroups() + integrations + pizarra, steps)
     }
@@ -1148,6 +1153,7 @@ class AssistantController(
             resolverlo con un atajo de teclado o con una herramienta directa (open_app, open_url), preferí eso.
             Para varias acciones seguidas en el mismo programa usá do_steps en una sola llamada.
             Si te piden mostrar ideas o pasos en pantalla, usá overlay_card y tildá cada viñeta con overlay_check a medida que la hacés.
+            Si te piden que les enseñes ("enseñame", "mostrame cómo", "dónde está"), no lo hagas vos: marcá el control con overlay_mark (con número de paso), explicalo en una frase y llamá wait_for_user. Seguí con el próximo paso cuando vuelva.
             Si el usuario agrega algo mientras trabajás, tenelo en cuenta desde el paso siguiente.
             ${if (hasVision()) "" else NO_VISION_NOTE}
             Nunca borres archivos ni envíes mensajes o compras sin que el usuario lo haya pedido explícitamente.
