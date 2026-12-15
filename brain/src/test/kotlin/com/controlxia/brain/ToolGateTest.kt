@@ -115,6 +115,18 @@ class ToolGateTest {
         assertNull(out.action)
     }
 
+    @Test fun `a tool can opt out of the repeat guard`() = runTest {
+        val gate = ToolGate({ PermissionPolicy.ALLOW }, CountingConfirmer(), maxIdenticalCalls = 2)
+        val scroll = object : com.controlxia.brain.tools.Tool {
+            private val base = fake("scroll", ActionCategory.INFO)
+            override val spec get() = base.spec
+            override val category get() = base.category
+            override fun countsAsRepeat(args: kotlinx.serialization.json.JsonObject) = false
+            override suspend fun run(args: kotlinx.serialization.json.JsonObject) = ToolResult("ok")
+        }
+        repeat(5) { assertFalse(gate.run(scroll, call("scroll")).result.isError) }
+    }
+
     @Test fun `calls inside a batch do not count as repeats`() = runTest {
         val gate = ToolGate({ PermissionPolicy.ALLOW }, CountingConfirmer())
         val t = fake("key", ActionCategory.INFO)

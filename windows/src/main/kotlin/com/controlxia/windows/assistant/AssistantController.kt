@@ -268,7 +268,10 @@ class AssistantController(
         toolGroups = { toolGroups() },
         screenConfigs = { llm.screenChain() },
         beforeTool = { tool, call ->
-            if (tool.categoryFor(call.arguments) in UI_CATEGORIES) waitForUserToStop() else null
+            val category = tool.categoryFor(call.arguments)
+            val fromPhone = kotlin.coroutines.coroutineContext[RemoteRequest.Key] != null
+            (if (fromPhone) remoteRefusal(category) else null)
+                ?: if (category in UI_CATEGORIES) waitForUserToStop() else null
         },
     )
 

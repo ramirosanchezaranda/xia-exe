@@ -110,6 +110,13 @@ class ComputerToolTest {
         assertEquals(ActionCategory.INPUT_CONTROL, c.categoryNow(args("action" to "scroll", "x" to 495, "y" to 480)))
         assertEquals(ActionCategory.INFO, c.categoryNow(args("action" to "wait")))
     }
+    @Test fun `scrolls and keys may repeat but clicks count`() {
+        val c = computer()
+        assertFalse(c.countsAsRepeat(args("action" to "scroll", "direction" to "down")))
+        assertFalse(c.countsAsRepeat(args("action" to "key", "keys" to "down")))
+        assertTrue(c.countsAsRepeat(args("action" to "click", "x" to 1, "y" to 1)))
+        assertTrue(c.countsAsRepeat(args("action" to "type", "text" to "a")))
+    }
     @Test fun `fresh screenshot after acting except in live mode`() = runTest {
         val c = computer(); c.shot(); assertNotNull(c.run(args("action" to "click", "x" to 1, "y" to 1)).image)
         val live = computer(live = true)

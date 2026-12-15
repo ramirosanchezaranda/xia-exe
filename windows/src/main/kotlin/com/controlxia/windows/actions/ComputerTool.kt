@@ -123,6 +123,9 @@ class ComputerTool(
         return shooter.elementAt(x, y)
     }
 
+    /** Scroll, teclas y esperas se repiten a propósito (una lista larga, las flechas de un juego). */
+    override fun countsAsRepeat(args: JsonObject): Boolean = args.str("action") !in REPEATABLE_ACTIONS
+
     override fun progressText(args: JsonObject): String = args.strOrNull("intent")?.let { "$it…" } ?: when (args.str("action")) {
         "screenshot" -> "Mirando la pantalla…"
         "zoom" -> "Mirando de cerca…"
@@ -320,6 +323,7 @@ class ComputerTool(
     companion object {
         const val NAME = "computer"
         const val MAX_PATH_POINTS = 200
+        private val REPEATABLE_ACTIONS = setOf("scroll", "key", "key_down", "key_up", "wait", "move")
         private val PRESSING_ACTIONS = setOf(
             "click", "double_click", "triple_click", "right_click", "middle_click", "mouse_down", "drag",
         )

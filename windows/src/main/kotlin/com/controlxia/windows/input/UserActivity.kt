@@ -4,7 +4,7 @@ import com.controlxia.brain.tools.ActionCategory
 import kotlinx.coroutines.delay
 
 /** Las acciones que tocan la interfaz: esperan si el usuario está usando la PC. */
-val UI_CATEGORIES = setOf(ActionCategory.SCREEN_CONTROL, ActionCategory.INPUT_CONTROL)
+val UI_CATEGORIES = setOf(ActionCategory.SCREEN_CONTROL, ActionCategory.INPUT_CONTROL, ActionCategory.SENSITIVE)
 
 /**
  * Prioridad del usuario: registra cuándo fue la última vez que movió el mouse

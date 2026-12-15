@@ -47,8 +47,9 @@ class ToolGate(
     /** [countRepeats] es false para los pasos de una tanda (do_steps), donde repetir una tecla es normal. */
     suspend fun run(tool: Tool?, call: ToolCall, onProgress: (String) -> Unit = {}, countRepeats: Boolean = true): GateOutcome {
         val signature = call.name + call.arguments.toString()
-        val count = if (countRepeats) (repeats[signature] ?: 0) + 1 else 0
-        if (countRepeats) repeats[signature] = count
+        val counted = countRepeats && tool?.countsAsRepeat(call.arguments) != false
+        val count = if (counted) (repeats[signature] ?: 0) + 1 else 0
+        if (counted) repeats[signature] = count
         if (count > maxIdenticalCalls) {
             return GateOutcome(
                 ToolResult(

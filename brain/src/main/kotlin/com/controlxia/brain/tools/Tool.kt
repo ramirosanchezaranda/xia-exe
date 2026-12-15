@@ -21,6 +21,12 @@ interface Tool {
     fun categoryFor(args: JsonObject): ActionCategory = category
 
     /**
+     * Si esta llamada cuenta para frenar repeticiones idénticas. Repetir una tecla
+     * o un scroll es normal, así que las tools de mouse y teclado lo desactivan.
+     */
+    fun countsAsRepeat(args: JsonObject): Boolean = true
+
+    /**
      * Si es true y es la única acción del pedido, su resultado se dice tal
      * cual sin volver a consultar al LLM (ahorra un viaje de ida y vuelta).
      */
