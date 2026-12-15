@@ -6,13 +6,14 @@ import com.controlxia.brain.tools.PermissionPolicy
 import com.controlxia.windows.actions.AppEntry
 import com.controlxia.windows.actions.AppTools
 import com.controlxia.windows.actions.InfoTools
-import com.controlxia.windows.actions.InputTools
+import com.controlxia.windows.actions.parseKeys
 import com.controlxia.windows.actions.TimerService
 import com.controlxia.windows.actions.WebTools
 import com.controlxia.windows.config.AppSettings
 import com.controlxia.windows.config.FileSecretStore
 import com.controlxia.windows.config.HistoryEntry
 import com.controlxia.windows.config.HistoryStore
+import com.controlxia.windows.config.groupConversations
 import com.controlxia.windows.config.LlmConfigResolver
 import com.controlxia.windows.config.ProviderSettings
 import com.controlxia.windows.config.SecretStore
@@ -91,9 +92,9 @@ class WindowsLogicTest {
         assertEquals(0x0008 to 0x70, GlobalHotkey.parse("win+F1"))
         assertNull(GlobalHotkey.parse("X"))
         assertNull(GlobalHotkey.parse("Ctrl+Foo"))
-        assertEquals(listOf(KeyEvent.VK_CONTROL, KeyEvent.VK_S), InputTools.parseKeys("ctrl+s"))
-        assertEquals(listOf(KeyEvent.VK_WINDOWS, KeyEvent.VK_D), InputTools.parseKeys("Win + D"))
-        assertNull(InputTools.parseKeys("ctrl+banana"))
+        assertEquals(listOf(KeyEvent.VK_CONTROL, KeyEvent.VK_S), parseKeys("ctrl+s"))
+        assertEquals(listOf(KeyEvent.VK_WINDOWS, KeyEvent.VK_D), parseKeys("Win + D"))
+        assertNull(parseKeys("ctrl+banana"))
     }
 
     @Test
@@ -158,7 +159,7 @@ class WindowsLogicTest {
         // Ollama no necesita clave y trae URL por defecto.
         repo.update { it.copy(llm = it.llm.copy(fallback = LlmProviderType.OLLAMA, providers = it.llm.providers + (LlmProviderType.OLLAMA to ProviderSettings(model = "llama3.2")))) }
         assertEquals(listOf("claude-opus-5-5", "llama3.2"), resolver.activeChain().map { it.model })
-        assertEquals("http://localhost:11434/v1", resolver.activeChain()[1].baseUrl)
+        assertEquals("http://localhost:11434", resolver.activeChain()[1].baseUrl)
     }
 
     @Test
@@ -184,8 +185,50 @@ class WindowsLogicTest {
     fun `valores por defecto de la v1`() {
         val s = AppSettings()
         assertEquals("Ctrl+Alt+X", s.hotkey)
-        assertEquals(PermissionPolicy.ASK, s.policy(ActionCategory.INPUT_CONTROL))
+        assertEquals(PermissionPolicy.ALLOW, s.policy(ActionCategory.INPUT_CONTROL))
+        assertEquals(PermissionPolicy.ASK, s.policy(ActionCategory.SENSITIVE))
         assertEquals(PermissionPolicy.ASK, s.policy(ActionCategory.POWER))
         assertEquals(PermissionPolicy.ALLOW, s.policy(ActionCategory.OPEN_APPS))
+    }
+}
+
+class FolderAndAppAliasTest {
+    @Test
+    fun `reconoce carpetas conocidas aunque el modelo invente el formato`() {
+        assertEquals("Personal", AppTools.knownFolder("documentos"))
+        assertEquals("Personal", AppTools.knownFolder("la carpeta de documentos"))
+        assertEquals("Personal", AppTools.knownFolder("explorer shell:MyDocuments"))
+        assertEquals("Downloads", AppTools.knownFolder("Descargas"))
+        assertEquals("My Pictures", AppTools.knownFolder("imágenes"))
+        assertEquals("RecycleBinFolder", AppTools.knownFolder("papelera de reciclaje"))
+        assertNull(AppTools.knownFolder("spotify"))
+    }
+
+    @Test
+    fun `apps del sistema por su nombre en castellano`() {
+        assertEquals("Explorador de archivos", AppTools.systemApp("el explorador de archivos")?.first)
+        assertEquals("Explorador de archivos", AppTools.systemApp("explorer")?.first)
+        assertEquals("Bloc de notas", AppTools.systemApp("Bloc de notas")?.first)
+        assertNull(AppTools.systemApp("Spotify"))
+    }
+}
+
+class ConversationTest {
+    @Test
+    fun `detecta cuando el usuario cierra la conversacion`() {
+        assertTrue(com.controlxia.windows.voice.isClosingPhrase("Listo, gracias"))
+        assertTrue(com.controlxia.windows.voice.isClosingPhrase("gracias"))
+        assertTrue(com.controlxia.windows.voice.isClosingPhrase("nada más"))
+        assertTrue(com.controlxia.windows.voice.isClosingPhrase("chau"))
+        assertTrue(!com.controlxia.windows.voice.isClosingPhrase("listo, ahora abrí Spotify"))
+        assertTrue(!com.controlxia.windows.voice.isClosingPhrase("qué hora es"))
+    }
+
+    @Test
+    fun `agrupa el historial por conversacion`() {
+        val e = { id: String, cmd: String -> com.controlxia.windows.config.HistoryEntry(0, cmd, "ok", conversationId = id) }
+        val list = listOf(e("", "viejo"), e("a", "uno"), e("a", "dos"), e("b", "tres"), e("", "suelto1"), e("", "suelto2"))
+        val grouped = list.groupConversations()
+        assertEquals(listOf(1, 2, 1, 1, 1), grouped.map { it.size })
     }
 }

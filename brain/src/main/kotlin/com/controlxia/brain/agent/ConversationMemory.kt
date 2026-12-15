@@ -32,8 +32,21 @@ class ConversationMemory(private val maxTurns: Int = 8) {
         turns.last().add(message)
     }
 
+    /**
+     * Todo el historial, con como mucho [maxImages] capturas (las más nuevas):
+     * en una tarea larga cada acción trae una captura y el contexto se llenaría.
+     */
     @Synchronized
-    fun history(): List<ChatMessage> = turns.flatten()
+    fun history(maxImages: Int = 3): List<ChatMessage> {
+        var remaining = maxImages
+        return turns.flatten().asReversed().map { msg ->
+            if (msg.images.isEmpty()) return@map msg
+            val keep = msg.images.takeLast(remaining.coerceAtLeast(0))
+            remaining -= keep.size
+            if (keep.size == msg.images.size) msg
+            else msg.copy(images = keep, content = msg.content + " (captura anterior omitida)")
+        }.asReversed()
+    }
 
     @Synchronized
     fun clear() = turns.clear()

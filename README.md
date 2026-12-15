@@ -15,10 +15,11 @@ mismo cerebro.
 | Área | Detalle |
 |---|---|
 | Activación | Palabra de activación sin internet (Vosk sin cuenta o Porcupine), atajo global `Ctrl+Alt+X`, pausa desde la bandeja |
-| Voz | Transcripción offline con Vosk; respuesta con las voces de Windows (SAPI): voz, tono, velocidad y volumen |
+| Voz | Vosk para la palabra de activación y el texto en vivo; transcripción final con Whisper (en Groq u OpenAI, o local y offline); respuesta con las voces de Windows (SAPI) |
 | Cerebro | Anthropic, OpenAI, Gemini, Ollama local o cualquier API compatible con OpenAI; proveedor de respaldo; memoria de la conversación |
 | Acciones | Hora y fecha, abrir/cerrar programas, web y búsquedas, volumen y música, temporizadores y recordatorios, bloquear, apagar pantalla, suspender, reiniciar, apagar |
 | Mouse y teclado | Mira la pantalla (captura), hace clic, escribe, aprieta atajos y hace scroll |
+| Modo en vivo | Conversación de voz continua mientras ve la pantalla y usa la PC, con pizarra, tareas largas y confirmaciones; ver [docs/MODO_EN_VIVO.md](docs/MODO_EN_VIVO.md) |
 | Seguridad | Permiso por tipo de acción (*Preguntar siempre / Permitir / Bloquear*), confirmación por voz o con botón, historial local que se puede borrar |
 | Privacidad | El audio no sale de la PC; las claves van al Administrador de credenciales de Windows |
 
@@ -40,7 +41,7 @@ windows/   Capa de plataforma: micrófono, palabra de activación, Vosk, SAPI,
            acciones de Windows, configuración, credenciales y el orquestador.
 desktop/   La app en Compose Desktop: bandeja, indicador flotante, configuración,
            asistente de primera vez y empaquetado .exe.
-docs/      PRD, compilación, firma, palabra de activación propia.
+docs/      PRD, compilación, firma, palabra de activación propia, modo en vivo.
 ```
 
 ```
@@ -55,5 +56,6 @@ gradlew.bat :desktop:run                :: abrir la app
 gradlew.bat :desktop:packageExe         :: instalador .exe
 ```
 
+Para usar un LLM local sin límites, ver [docs/LLM_LOCAL.md](docs/LLM_LOCAL.md).
 Más detalles en [docs/COMPILAR.md](docs/COMPILAR.md). El PRD con las decisiones
 está en [docs/PRD_DESKTOP.md](docs/PRD_DESKTOP.md).
