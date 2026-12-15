@@ -12,6 +12,7 @@ import androidx.compose.ui.window.application
 import androidx.compose.ui.window.rememberTrayState
 import com.controlxia.desktop.ui.AppContext
 import com.controlxia.desktop.ui.OnboardingWindow
+import com.controlxia.desktop.ui.NumbersOverlay
 import com.controlxia.desktop.ui.OverlayWindow
 import com.controlxia.desktop.ui.SettingsWindow
 import com.controlxia.desktop.ui.Texts
@@ -78,6 +79,7 @@ fun main(args: Array<String>) {
         )
 
         if (ui.overlayVisible) OverlayWindow(ui, controller)
+        if (ui.numbers.isNotEmpty()) NumbersOverlay(ui.numbers)
 
         if (settingsOpen) {
             if (!s.onboardingDone) {

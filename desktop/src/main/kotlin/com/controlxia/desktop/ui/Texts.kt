@@ -21,6 +21,8 @@ object Texts {
     const val SECTION_LLM = "Cerebro (LLM)"
     const val SECTION_VOICE = "Voz"
     const val SECTION_PERMISSIONS = "Permisos"
+    const val SECTION_PROGRAMS = "Programas (MCP)"
+    const val SECTION_PHONE = "Teléfono"
     const val SECTION_HISTORY = "Historial"
     const val SECTION_PRIVACY = "Privacidad"
 
