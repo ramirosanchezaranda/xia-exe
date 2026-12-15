@@ -87,6 +87,15 @@ data class WakePreferences(
     val voskPhrase: String = "xia",
 )
 
+/** Colores y transparencia de lo que el agente dibuja sobre la pantalla (tarjetas, marcas, flechas). */
+@Serializable
+data class OverlayStyle(
+    val background: String = "#1E1E2E",
+    val text: String = "#FFFFFF",
+    val accent: String = "#7C5CFF",
+    val opacity: Float = 0.92f,
+)
+
 @Serializable
 data class AppSettings(
     val agentName: String = "Xia",
@@ -116,6 +125,8 @@ data class AppSettings(
     val mouseSpeed: MouseSpeed = MouseSpeed.FAST,
     /** Ya se le explicó al usuario que el agente usa el mouse y el teclado sin preguntar cada clic. */
     val agentIntroShown: Boolean = false,
+    /** Aspecto de la pizarra que el agente muestra sobre la pantalla. */
+    val overlay: OverlayStyle = OverlayStyle(),
 ) {
     fun policy(category: ActionCategory): PermissionPolicy =
         permissions[category] ?: category.defaultPolicy

@@ -26,6 +26,10 @@ fun JsonObject.intOrNull(key: String): Int? =
 fun JsonObject.bool(key: String, default: Boolean = false): Boolean =
     (this[key] as? JsonPrimitive)?.booleanOrNull ?: default
 
+/** Una lista de textos; ignora lo que no sea texto y devuelve vacía si falta. */
+fun JsonObject.strList(key: String): List<String> =
+    (this[key] as? JsonArray)?.mapNotNull { (it as? JsonPrimitive)?.takeUnless { p -> p is JsonNull }?.content } ?: emptyList()
+
 /** Construye un JSON Schema de objeto: `schema { string("x", "desc", required = true) }`. */
 fun schema(block: SchemaBuilder.() -> Unit): JsonObject = SchemaBuilder().apply(block).build()
 
@@ -56,6 +60,13 @@ class SchemaBuilder {
         prop(name, required) {
             put("type", "boolean")
             put("description", description)
+        }
+
+    fun stringArray(name: String, description: String, required: Boolean = false) =
+        prop(name, required) {
+            put("type", "array")
+            put("description", description)
+            put("items", buildJsonObject { put("type", "string") })
         }
 
     /** Un arreglo de objetos; el bloque describe los campos de cada objeto. */
