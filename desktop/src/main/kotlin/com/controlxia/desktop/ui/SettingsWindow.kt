@@ -32,6 +32,7 @@ private enum class Section(val title: String) {
     ASSISTANT(Texts.SECTION_ASSISTANT),
     LLM(Texts.SECTION_LLM),
     VOICE(Texts.SECTION_VOICE),
+    LIVE(Texts.SECTION_LIVE),
     PROGRAMS(Texts.SECTION_PROGRAMS),
     PERMISSIONS(Texts.SECTION_PERMISSIONS),
     PHONE(Texts.SECTION_PHONE),
@@ -85,6 +86,7 @@ fun SettingsWindow(app: AppContext, onClose: () -> Unit) {
                             Section.ASSISTANT -> AssistantSection(app)
                             Section.LLM -> LlmSection(app)
                             Section.VOICE -> VoiceSection(app)
+                            Section.LIVE -> LiveSection(app)
                             Section.PROGRAMS -> ProgramsSection(app)
                             Section.PERMISSIONS -> PermissionsSection(app)
                             Section.PHONE -> PhoneSection(app)

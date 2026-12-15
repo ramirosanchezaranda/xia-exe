@@ -314,6 +314,9 @@ class AssistantController(
 
     private val liveConfirmer = LiveConfirmer({ stt?.newSession() })
 
+    /** Minutos usados hoy del modo en vivo (la configuración los muestra). */
+    val liveUsage = LiveUsage()
+
     val live = LiveController(
         scope = scope,
         sessionFactory = { if (it == LiveProvider.GEMINI) GeminiLiveSession(liveHttp) else OpenAiRealtimeSession(liveHttp) },
@@ -329,7 +332,7 @@ class AssistantController(
         },
         activity = activity,
         confirmer = liveConfirmer,
-        usage = LiveUsage(),
+        usage = liveUsage,
         dailyMinutes = { settings.current.live.dailyMinutes },
         board = board,
         onExchange = { user, model -> recordLiveExchange(user, model) },
@@ -437,6 +440,15 @@ class AssistantController(
         scope.launch {
             live.ui.map { it.state != LiveState.OFF && it.state != LiveState.ERROR }.distinctUntilChanged().collect { on ->
                 if (on) liveHooks.start() else liveHooks.stop()
+            }
+        }
+        // Un error al conectar se muestra unos segundos en el indicador y después se limpia.
+        scope.launch {
+            live.ui.map { it.state == LiveState.ERROR }.distinctUntilChanged().collectLatest { error ->
+                if (error) {
+                    delay(LIVE_ERROR_SHOWN_MS)
+                    if (live.ui.value.state == LiveState.ERROR) live.stop()
+                }
             }
         }
         scope.launch {
@@ -1108,6 +1120,7 @@ class AssistantController(
         const val NO_VISION_NOTE = "No ves la pantalla: usá screen_read y screen_tap. Si te piden dibujar, jugar o tocar algo sin " +
             "nombre, explicá que hace falta un modelo con visión en Configuración → Cerebro → Modelo para controlar la pantalla."
         const val BOARD_PRUNE_MS = 500L
+        const val LIVE_ERROR_SHOWN_MS = 6_000L
         const val CONFIRM_TIMEOUT_MS = 20_000L
         const val HIDE_AFTER_MS = 6_000L
         const val TYPED_HIDE_AFTER_MS = 30_000L

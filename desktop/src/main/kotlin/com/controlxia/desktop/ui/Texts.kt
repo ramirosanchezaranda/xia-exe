@@ -15,11 +15,13 @@ object Texts {
     const val TRAY_SETTINGS = "Configuración"
     const val TRAY_FORGET = "Olvidar la conversación"
     const val TRAY_EXIT = "Salir"
+    const val TRAY_LIVE = "Modo en vivo"
 
     // Secciones de configuración (misma estructura que Android)
     const val SECTION_ASSISTANT = "Asistente"
     const val SECTION_LLM = "Cerebro (LLM)"
     const val SECTION_VOICE = "Voz"
+    const val SECTION_LIVE = "En vivo"
     const val SECTION_PERMISSIONS = "Permisos"
     const val SECTION_PROGRAMS = "Programas (MCP)"
     const val SECTION_PHONE = "Teléfono"

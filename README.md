@@ -19,6 +19,7 @@ mismo cerebro.
 | Cerebro | Anthropic, OpenAI, Gemini, Ollama local o cualquier API compatible con OpenAI; proveedor de respaldo; memoria de la conversación |
 | Acciones | Hora y fecha, abrir/cerrar programas, web y búsquedas, volumen y música, temporizadores y recordatorios, bloquear, apagar pantalla, suspender, reiniciar, apagar |
 | Mouse y teclado | Mira la pantalla (captura), hace clic, escribe, aprieta atajos y hace scroll |
+| Modo en vivo | Conversación de voz continua mientras ve la pantalla y usa la PC, con pizarra, tareas largas y confirmaciones; ver [docs/MODO_EN_VIVO.md](docs/MODO_EN_VIVO.md) |
 | Seguridad | Permiso por tipo de acción (*Preguntar siempre / Permitir / Bloquear*), confirmación por voz o con botón, historial local que se puede borrar |
 | Privacidad | El audio no sale de la PC; las claves van al Administrador de credenciales de Windows |
 
@@ -40,7 +41,7 @@ windows/   Capa de plataforma: micrófono, palabra de activación, Vosk, SAPI,
            acciones de Windows, configuración, credenciales y el orquestador.
 desktop/   La app en Compose Desktop: bandeja, indicador flotante, configuración,
            asistente de primera vez y empaquetado .exe.
-docs/      PRD, compilación, firma, palabra de activación propia.
+docs/      PRD, compilación, firma, palabra de activación propia, modo en vivo.
 ```
 
 ```
