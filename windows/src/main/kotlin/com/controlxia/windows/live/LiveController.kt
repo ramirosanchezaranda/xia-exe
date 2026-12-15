@@ -24,6 +24,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 enum class LiveState { OFF, CONNECTING, LISTENING, THINKING, SPEAKING, ACTING, USER_HAS_CONTROL, CONFIRMING, ERROR }
@@ -99,13 +100,15 @@ class LiveController(
     val gate = ToolGate(
         permissions, confirmer, maxIdenticalCalls = MAX_IDENTICAL_CALLS,
         beforeRun = { tool, call ->
-            if (tool.categoryFor(call.arguments) in UI_CATEGORIES && !activity.awaitIdle()) {
-                "No lo hice: el usuario siguió usando la PC más de un minuto."
-            } else {
-                null
-            }
+            if (tool.categoryFor(call.arguments) in UI_CATEGORIES) waitForUser() else null
         },
     )
+
+    /** Si el usuario está usando la PC, espera a que pare; devuelve el motivo si se rindió. */
+    private suspend fun waitForUser(): String? {
+        if (activity.isActive()) setState(LiveState.USER_HAS_CONTROL, "Tu turno: estás usando la PC")
+        return if (activity.awaitIdle()) null else "No lo hice: el usuario siguió usando la PC más de un minuto."
+    }
 
     @Volatile private var session: RealtimeSession? = null
     private val echo = EchoGate()
@@ -114,7 +117,9 @@ class LiveController(
     @Volatile private var running: Pair<String, Job>? = null
     private val cancelledIds = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
     @Volatile private var queued = 0
+    private var frameJob: Job? = null
     private var failures = 0
+    private var pendingSeconds = 0L
 
     private val userBuf = StringBuilder()
     private val modelBuf = StringBuilder()
@@ -137,7 +142,7 @@ class LiveController(
         )
         gate.reset()
         cancelledIds.clear()
-        userBuf.clear(); modelBuf.clear(); newTurn = true; failures = 0
+        userBuf.clear(); modelBuf.clear(); newTurn = true; failures = 0; pendingSeconds = 0
         _ui.value = LiveUi(state = LiveState.CONNECTING, status = "Conectando…", sharingScreen = frames != null)
         val s = sessionFactory(cfg.provider)
         try {
@@ -164,6 +169,9 @@ class LiveController(
         }
         jobs += scope.launch { s.events.collect { handle(it) } }
         jobs += scope.launch { for (call in calls) runToolCall(call) }
+        jobs += scope.launch { watchConfirmations() }
+        jobs += scope.launch { tick() }
+        if (frames != null && s.capabilities.continuousVideo) jobs += scope.launch { streamFrames(s, frames) }
         _ui.update { it.copy(state = LiveState.LISTENING, status = "") }
         return null
     }
@@ -175,6 +183,8 @@ class LiveController(
         jobs.clear()
         running?.second?.cancel()
         running = null
+        frameJob?.cancel()
+        frameJob = null
         queued = 0
         if (wasActive) {
             audio.stopCapture()
@@ -183,6 +193,8 @@ class LiveController(
         }
         session?.close()
         session = null
+        if (pendingSeconds > 0) usage.add(pendingSeconds)
+        pendingSeconds = 0
         board.clear()
         _ui.value = LiveUi(state = LiveState.OFF, status = reason)
     }
@@ -191,6 +203,12 @@ class LiveController(
         if (text.isBlank()) return
         session?.sendText(text)
     }
+
+    /** El usuario movió el mouse o tocó una tecla (lo avisan los hooks de entrada). */
+    fun onUserInput() = activity.onUserInput()
+
+    /** Esc dos veces seguidas: corta todo, incluso una herramienta en marcha. */
+    fun onDoubleEsc() = stop("Paré.")
 
     fun setMuted(muted: Boolean) {
         _ui.update { it.copy(muted = muted) }
@@ -237,12 +255,16 @@ class LiveController(
         when (event) {
             is LiveEvent.AudioOut -> {
                 failures = 0
-                audio.play(event.pcm24k)
-                setState(LiveState.SPEAKING)
+                // Mientras se espera una confirmación, el agente no habla: lo que diga no se reproduce.
+                if (!confirmer.listening) {
+                    audio.play(event.pcm24k)
+                    setState(LiveState.SPEAKING)
+                }
             }
             LiveEvent.Interrupted -> {
                 audio.clearPlayback()
                 setState(LiveState.LISTENING)
+                sendFrameNow()
             }
             is LiveEvent.UserTranscript -> {
                 startTurnIfNeeded()
@@ -335,21 +357,99 @@ class LiveController(
         job.join()
         running = null
         if (job.isCancelled && active) reply(call, ToolResult("Cancelado.", isError = true))
+        // Sin video continuo, el modelo ve cómo quedó la pantalla recién después de cada acción sobre ella.
+        if (active && tool != null && tool.categoryFor(call.arguments) in UI_CATEGORIES) scheduleFrame()
         if (queued == 0 && active) setState(LiveState.LISTENING)
+    }
+
+    // ------------------------------------------------------------------ Confirmaciones, pantalla y tiempo
+
+    /** Mientras hay una pregunta pendiente, la pantalla la muestra y el agente se calla. */
+    private suspend fun watchConfirmations() {
+        confirmer.pending.collect { question ->
+            if (!active) return@collect
+            if (question != null) {
+                audio.clearPlayback()
+                _ui.update { it.copy(state = LiveState.CONFIRMING, confirmQuestion = question, status = "Esperando tu respuesta") }
+            } else {
+                _ui.update {
+                    it.copy(
+                        confirmQuestion = null,
+                        status = "",
+                        state = if (it.state == LiveState.CONFIRMING) (if (running != null) LiveState.ACTING else LiveState.LISTENING) else it.state,
+                    )
+                }
+            }
+        }
+    }
+
+    /** Video continuo: un cuadro cada [RealtimeSession.capabilities] intervalo, solo si la pantalla cambió. */
+    private suspend fun streamFrames(s: RealtimeSession, source: FrameSource) {
+        while (true) {
+            source.next(false)?.let { s.sendFrame(it.jpeg) }
+            delay(s.capabilities.minFrameIntervalMs)
+        }
+    }
+
+    /** Manda un cuadro ya (solo sin video continuo). False si no había qué mandar o el servicio lo descartó por el ritmo. */
+    private fun sendFrameNow(): Boolean {
+        val s = session ?: return false
+        val source = frames ?: return false
+        if (s.capabilities.continuousVideo) return false
+        return source.next(true)?.let { s.sendFrame(it.jpeg) } ?: false
+    }
+
+    /**
+     * Un cuadro poco después de la última acción (si vienen varias seguidas, solo cuenta la última). Si el servicio lo
+     * descarta por el ritmo, se reintenta cuando se pueda: es la única forma en que el modelo ve el resultado.
+     */
+    private fun scheduleFrame() {
+        val s = session ?: return
+        if (frames == null || s.capabilities.continuousVideo) return
+        frameJob?.cancel()
+        frameJob = scope.launch {
+            delay(AFTER_ACTION_FRAME_MS)
+            var retries = 0
+            while (active && !sendFrameNow() && retries++ < MAX_FRAME_RETRIES) delay(s.capabilities.minFrameIntervalMs)
+        }
+    }
+
+    /** Cada segundo: el tiempo de la sesión, lo que queda del día y el corte al llegar al límite. */
+    private suspend fun tick() {
+        var elapsed = 0L
+        while (true) {
+            delay(1_000)
+            elapsed++
+            pendingSeconds++
+            if (pendingSeconds >= SAVE_USAGE_EVERY_S) {
+                usage.add(pendingSeconds)
+                pendingSeconds = 0
+            }
+            val remaining = usage.remainingSeconds(dailyMinutes()).let { if (it == Long.MAX_VALUE) null else it - pendingSeconds }
+            _ui.update { it.copy(elapsedSeconds = elapsed, remainingSeconds = remaining) }
+            if (remaining != null && remaining <= 0) {
+                stop("Llegaste al límite de minutos de hoy.")
+                return
+            }
+        }
     }
 
     private fun reply(call: LiveEvent.ToolCall, result: ToolResult) {
         session?.sendToolResult(call.id, call.name, result)
     }
 
+    /** Mientras se espera una confirmación, el estado sigue siendo CONFIRMING pase lo que pase. */
     private fun setState(state: LiveState, status: String = "") {
         if (!active) return
-        _ui.update { it.copy(state = state, status = status) }
+        _ui.update { it.copy(state = if (confirmer.listening) LiveState.CONFIRMING else state, status = status) }
     }
 
     private companion object {
         const val MAX_IDENTICAL_CALLS = 50
         const val LEVEL_EVERY = 3
+        const val AFTER_ACTION_FRAME_MS = 300L
+        const val MAX_FRAME_RETRIES = 2
+        const val SAVE_USAGE_EVERY_S = 10
         const val CUT_MESSAGE = "Se cortó la conexión del modo en vivo."
     }
 }

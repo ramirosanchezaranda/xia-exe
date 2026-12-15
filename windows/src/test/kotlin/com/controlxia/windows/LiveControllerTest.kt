@@ -1,6 +1,17 @@
 package com.controlxia.windows
 
 import com.controlxia.brain.live.LiveEvent
+import com.controlxia.brain.tools.ActionCategory
+import com.controlxia.brain.tools.PermissionPolicy
+import com.controlxia.brain.tools.ToolResult
+import com.controlxia.brain.tools.tool
+import com.controlxia.windows.live.Frame
+import com.controlxia.windows.live.FrameSource
+import com.controlxia.windows.screen.CoordinateMode
+import com.controlxia.windows.screen.ShotMapping
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.test.advanceTimeBy
+import java.awt.Rectangle
 import com.controlxia.windows.live.LivePrompt
 import com.controlxia.windows.live.LiveState
 import kotlinx.coroutines.test.runCurrent
@@ -114,5 +125,79 @@ class LiveControllerTest {
         val p = LivePrompt.build("Xia", "Hablame de usted", sendScreen = false)
         assertTrue(p.contains("Hablame de usted")); assertTrue(p.contains("No ves la pantalla"))
         assertFalse(LivePrompt.build("Xia", "", sendScreen = true).contains("No ves la pantalla"))
+    }
+
+    private val mapping = ShotMapping(Rectangle(0, 0, 10, 10), 10, 10, CoordinateMode.PIXELS)
+
+    @Test fun `sensitive tool asks locally and the model hears silence meanwhile`() = runTest {
+        val h = harness(extraTools = listOf(tool("pay", "x", ActionCategory.SENSITIVE) { ToolResult("pagado") }), policy = PermissionPolicy.ASK)
+        h.controller.start()
+        h.session.emit(LiveEvent.ToolCall("c1", "pay", JsonObject(emptyMap())))
+        h.session.emit(LiveEvent.UserTranscript("sí, aprobado", final = true)); runCurrent()
+        assertEquals(LiveState.CONFIRMING, h.controller.ui.value.state)
+        assertEquals("¿Ejecuto pay?", h.controller.ui.value.confirmQuestion)
+        h.audio.emit(ShortArray(512) { 9_000 }); assertTrue(h.session.audioSent.last().all { it == 0.toShort() })
+        assertNull(h.session.results["c1"])                // el transcript del servidor no aprueba nada
+        h.confirmer.answer(false); settle()
+        assertEquals("El usuario no autorizó la acción.", h.session.results["c1"]!!.text)
+        assertNull(h.controller.ui.value.confirmQuestion)
+    }
+
+    @Test fun `the agent does not speak while a confirmation is pending`() = runTest {
+        val h = harness(extraTools = listOf(tool("pay", "x", ActionCategory.SENSITIVE) { ToolResult("pagado") }), policy = PermissionPolicy.ASK)
+        h.controller.start()
+        h.session.emit(LiveEvent.ToolCall("c1", "pay", JsonObject(emptyMap()))); runCurrent()
+        h.session.emit(LiveEvent.AudioOut(byteArrayOf(1, 2, 3))); runCurrent()
+        assertTrue(h.audio.played.none { it.size == 3 }); assertEquals(LiveState.CONFIRMING, h.controller.ui.value.state)
+        h.confirmer.answer(true); settle()
+        assertEquals("pagado", h.session.results["c1"]!!.text)
+    }
+
+    @Test fun `ui tool waits while the user is active`() = runTest {
+        val h = harness(); h.controller.start(); h.controller.onUserInput()
+        h.session.emit(LiveEvent.ToolCall("c1", "fake_tap", JsonObject(emptyMap()))); runCurrent()
+        assertEquals(LiveState.USER_HAS_CONTROL, h.controller.ui.value.state); assertNull(h.session.results["c1"])
+        assertEquals("Tu turno: estás usando la PC", h.controller.ui.value.status)
+        advanceTimeBy(2_100); runCurrent(); assertEquals("ok", h.session.results["c1"]!!.text)
+    }
+
+    @Test fun `double esc stops even during a running tool`() = runTest {
+        val slow = tool("slow_tap", "x", ActionCategory.SCREEN_CONTROL) { delay(60_000); ToolResult("tarde") }
+        val h = harness(extraTools = listOf(slow)); h.controller.start()
+        h.session.emit(LiveEvent.ToolCall("c1", "slow_tap", JsonObject(emptyMap()))); runCurrent()
+        h.controller.onDoubleEsc(); runCurrent()
+        assertFalse(h.controller.isActive); assertTrue(h.audio.captureStopped)
+        assertEquals("Paré.", h.controller.ui.value.status); assertNull(h.session.results["c1"])
+    }
+
+    @Test fun `continuous provider sends changed frames about once per second`() = runTest {
+        var calls = 0
+        val h = harness(continuous = true, frames = FrameSource { force -> if (force || calls++ % 2 == 0) Frame(ByteArray(3), mapping) else null })
+        h.controller.start(); advanceTimeBy(4_050); runCurrent()
+        assertEquals(3, h.session.framesSent)                // pedidos en 0, 1, 2, 3 y 4 s; cambia uno de cada dos
+        assertTrue(h.controller.ui.value.sharingScreen)
+    }
+
+    @Test fun `non continuous provider sends a frame after a ui tool`() = runTest {
+        val h = harness(continuous = false, frames = FrameSource { Frame(ByteArray(3), mapping) }); h.controller.start()
+        h.session.emit(LiveEvent.ToolCall("c1", "fake_tap", JsonObject(emptyMap()))); settle()
+        assertEquals(1, h.session.framesSent)
+        h.session.emit(LiveEvent.Interrupted); runCurrent()
+        assertEquals(2, h.session.framesSent)
+    }
+
+    @Test fun `no frames when the screen is not shared`() = runTest {
+        val h = harness(continuous = true, frames = null); h.controller.start(); advanceTimeBy(3_000); runCurrent()
+        assertEquals(0, h.session.framesSent); assertFalse(h.controller.ui.value.sharingScreen)
+    }
+
+    @Test fun `stops at the daily limit`() = runTest {
+        val h = harness(remainingSeconds = 2); h.controller.start(); advanceTimeBy(3_100); runCurrent()
+        assertFalse(h.controller.isActive); assertTrue(h.controller.ui.value.status.contains("límite"))
+    }
+
+    @Test fun `elapsed and remaining time are shown`() = runTest {
+        val h = harness(remainingSeconds = 100); h.controller.start(); advanceTimeBy(5_050); runCurrent()
+        assertEquals(5, h.controller.ui.value.elapsedSeconds); assertEquals(95, h.controller.ui.value.remainingSeconds)
     }
 }
