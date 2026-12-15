@@ -33,18 +33,7 @@ class GeminiProvider(
             put("contents", toWireContents(messages.filter { it.role != ChatRole.SYSTEM }))
             if (tools.isNotEmpty()) {
                 put("tools", buildJsonArray {
-                    add(buildJsonObject {
-                        put("functionDeclarations", buildJsonArray {
-                            tools.forEach { tool ->
-                                add(buildJsonObject {
-                                    put("name", tool.name)
-                                    put("description", tool.description)
-                                    // Gemini rechaza "properties" vacío.
-                                    if (hasProperties(tool.parameters)) put("parameters", tool.parameters)
-                                })
-                            }
-                        })
-                    })
+                    add(buildJsonObject { put("functionDeclarations", geminiFunctionDeclarations(tools)) })
                 })
             }
         }
@@ -151,15 +140,24 @@ class GeminiProvider(
         flushResults(this)
     }
 
-    private fun hasProperties(schema: JsonObject): Boolean =
-        (schema["properties"] as? JsonObject)?.isNotEmpty() == true
-
     private fun textPart(text: String) = buildJsonObject { put("text", text) }
 
     private fun imagePart(image: ImageData) = buildJsonObject {
         put("inlineData", buildJsonObject {
             put("mimeType", image.mediaType)
             put("data", image.base64)
+        })
+    }
+}
+
+/** Las herramientas como `functionDeclarations` de Gemini (también las usa el modo en vivo). */
+internal fun geminiFunctionDeclarations(tools: List<ToolSpec>): JsonArray = buildJsonArray {
+    tools.forEach { tool ->
+        add(buildJsonObject {
+            put("name", tool.name)
+            put("description", tool.description)
+            // Gemini rechaza "properties" vacío.
+            if ((tool.parameters["properties"] as? JsonObject)?.isNotEmpty() == true) put("parameters", tool.parameters)
         })
     }
 }
