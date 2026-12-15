@@ -39,6 +39,10 @@ import com.controlxia.windows.phone.PhoneLink
 import com.controlxia.windows.phone.PhoneProtocol
 import com.controlxia.windows.platform.Win32
 import com.controlxia.windows.config.SttEngine
+import com.controlxia.windows.input.DoubleEscDetector
+import com.controlxia.windows.input.InputHooks
+import com.controlxia.windows.input.UI_CATEGORIES
+import com.controlxia.windows.input.UserActivity
 import com.controlxia.windows.screen.CoordinateMode
 import com.controlxia.windows.voice.CloudWhisper
 import com.controlxia.windows.voice.LocalWhisper
@@ -168,6 +172,15 @@ class AssistantController(
 
     private val confirmer = Confirmer { question -> askConfirmation(question) }
 
+    /** Prioridad del usuario: si usa el mouse o el teclado, el agente espera. */
+    val activity = UserActivity(System::currentTimeMillis)
+    private val escs = DoubleEscDetector(System::currentTimeMillis)
+    private val hooks = InputHooks(
+        onUserInput = activity::onUserInput,
+        // Esc dos veces seguidas corta lo que se esté haciendo.
+        onEsc = { if (escs.onEsc()) scope.launch { dismiss() } },
+    )
+
     val assistant = Assistant(
         llmConfigs = { llm.activeChain() },
         tools = { emptyList() },
@@ -175,7 +188,17 @@ class AssistantController(
         confirmer = confirmer,
         systemPrompt = { systemPrompt(settings.current) },
         toolGroups = { toolGroups() },
+        beforeTool = { tool, call ->
+            if (tool.categoryFor(call.arguments) in UI_CATEGORIES) waitForUserToStop() else null
+        },
     )
+
+    /** Si el usuario está usando la PC, espera a que pare. Devuelve el motivo si se rindió. */
+    private suspend fun waitForUserToStop(): String? {
+        if (!activity.isActive()) return null
+        _ui.update { it.copy(status = "Espero a que termines…") }
+        return if (activity.awaitIdle()) null else "No lo hice: el usuario siguió usando la PC más de un minuto."
+    }
 
     fun start() {
         mcp.start()
@@ -540,7 +563,12 @@ class AssistantController(
                 return
             }
         }
-        val reply = assistant.process(text) { progress -> _ui.update { it.copy(status = progress) } }
+        hooks.start()
+        val reply = try {
+            assistant.process(text) { progress -> _ui.update { it.copy(status = progress) } }
+        } finally {
+            hooks.stop()
+        }
         if (settings.current.historyEnabled) {
             history.add(
                 HistoryEntry(
@@ -634,6 +662,8 @@ class AssistantController(
         listener.cancel()
         tts.stop()
         pendingConfirmation = null
+        // Contestar la confirmación (clic o voz) no es "usar la PC": el agente sigue enseguida.
+        activity.reset()
         _ui.update { it.copy(phase = previous, confirmQuestion = null, status = if (result) "Confirmado" else "Cancelado") }
         return result
     }
