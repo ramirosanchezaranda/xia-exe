@@ -1,6 +1,7 @@
 package com.controlxia.windows
 
 import com.controlxia.windows.input.DoubleEscDetector
+import com.controlxia.windows.input.FreshPress
 import com.controlxia.windows.input.UserActivity
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -39,5 +40,12 @@ class UserActivityTest {
         val d = DoubleEscDetector({ now })
         assertFalse(d.onEsc()); now = 900; assertTrue(d.onEsc())
         now = 1_000; assertFalse(d.onEsc()); now = 2_500; assertFalse(d.onEsc())
+    }
+
+    @Test fun `a held key counts once until it is released`() {
+        val key = FreshPress()
+        assertTrue(key.down()); assertFalse(key.down()); assertFalse(key.down())
+        key.up()
+        assertTrue(key.down())
     }
 }

@@ -285,6 +285,7 @@ class LiveControllerTest {
         h.session.emit(LiveEvent.ToolCall("c3", "stop_task", JsonObject(emptyMap()))); settle()
         assertTrue(h.session.results["c2"]!!.text.startsWith("Ya hay una tarea en curso"))
         assertTrue(tasks.stopped)
+        assertEquals("", h.controller.ui.value.status)         // el último avance de la tarea cortada ya no se muestra
     }
 
     @Test fun `stopping the session stops the task`() = runTest {

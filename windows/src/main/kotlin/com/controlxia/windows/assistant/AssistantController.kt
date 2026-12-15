@@ -20,6 +20,7 @@ import com.controlxia.windows.audio.Microphone
 import com.controlxia.windows.config.AppPaths
 import com.controlxia.windows.config.AppSettings
 import com.controlxia.windows.config.HistoryEntry
+import com.controlxia.windows.config.forHistory
 import com.controlxia.windows.config.HistoryStore
 import com.controlxia.windows.config.LlmConfigResolver
 import com.controlxia.windows.config.SecretStore
@@ -281,7 +282,8 @@ class AssistantController(
     private val liveEscs = DoubleEscDetector(System::currentTimeMillis)
     private val liveHooks = InputHooks(
         onUserInput = { live.onUserInput() },
-        onEsc = { if (liveEscs.onEsc()) live.onDoubleEsc() },
+        // Fuera del callback del hook: cortar la sesión cierra audio y red, y el hook de Windows tiene que volver enseguida.
+        onEsc = { if (liveEscs.onEsc()) scope.launch { live.onDoubleEsc() } },
     )
     private val liveStarting = java.util.concurrent.atomic.AtomicBoolean(false)
     @Volatile private var liveId = ""
@@ -382,13 +384,15 @@ class AssistantController(
     /** Minutos usados hoy del modo en vivo (la configuración los muestra). */
     val liveUsage = LiveUsage()
 
+    private val livePlayer = AudioPlayer()
+
     val live: LiveController = LiveController(
         scope = scope,
         sessionFactory = { if (it == LiveProvider.GEMINI) GeminiLiveSession(liveHttp) else OpenAiRealtimeSession(liveHttp) },
         config = ::liveConfig,
         tools = ::liveTools,
         permissions = { settings.current.policy(it) },
-        audio = WindowsLiveAudio(mic, AudioPlayer(), restoreSink = { wakeSink }),
+        audio = WindowsLiveAudio(mic, livePlayer, restoreSink = { wakeSink }),
         frameSource = {
             if (!settings.current.live.sendScreen) null
             else FrameSource(
@@ -1023,7 +1027,7 @@ class AssistantController(
                     timestamp = System.currentTimeMillis(),
                     command = text,
                     response = reply.spoken,
-                    actions = reply.actions.map { "${it.tool}: ${it.result} (${it.status})" },
+                    actions = reply.actions.map { it.forHistory() },
                     conversationId = conversationId.orEmpty(),
                 ),
             )
@@ -1149,6 +1153,11 @@ class AssistantController(
     suspend fun testVoice() = say("Hola, soy ${settings.current.agentName}. Así sueno con esta configuración.")
 
     fun shutdown() {
+        runCatching { live.stop() }
+        liveHooks.stop()
+        liveHotkey.unregister()
+        runCatching { livePlayer.close() }
+        releaseHeldInputs()
         hotkey.unregister()
         mic.stop()
         wakeSink.replace(null)

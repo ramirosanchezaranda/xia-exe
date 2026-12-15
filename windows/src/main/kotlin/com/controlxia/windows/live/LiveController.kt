@@ -507,7 +507,7 @@ class LiveController(
     /** Mientras se espera una confirmación, el estado sigue siendo CONFIRMING pase lo que pase. */
     private fun setState(state: LiveState, status: String = "") {
         if (!active) return
-        _ui.update { it.copy(state = if (confirmer.listening) LiveState.CONFIRMING else state, status = status.ifBlank { taskStatus }) }
+        _ui.update { it.copy(state = if (confirmer.listening) LiveState.CONFIRMING else state, status = status.ifBlank { if (tasks?.running == true) taskStatus else "" }) }
     }
 
     private companion object {

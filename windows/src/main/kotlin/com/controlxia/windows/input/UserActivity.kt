@@ -71,3 +71,21 @@ class DoubleEscDetector(private val clock: () -> Long, private val windowMs: Lon
         return false
     }
 }
+
+/**
+ * Deja pasar solo el primer «apretar» de una tecla que se mantiene: Windows manda un evento por cada
+ * repetición automática, y un Esc mantenido apretado no tiene que contar como Esc Esc.
+ */
+class FreshPress {
+    private var held = false
+
+    @Synchronized
+    fun down(): Boolean {
+        if (held) return false
+        held = true
+        return true
+    }
+
+    @Synchronized
+    fun up() { held = false }
+}

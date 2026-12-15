@@ -25,6 +25,7 @@ class InputHooks(
     private val onEsc: () -> Unit,
 ) {
     private var thread: Thread? = null
+    private val escKey = FreshPress()
     @Volatile private var threadId = 0
 
     /** Los callbacks tienen que seguir referenciados mientras el hook esté activo. */
@@ -54,7 +55,9 @@ class InputHooks(
                             runCatching {
                                 onUserInput()
                                 val down = wParam.toInt() == WM_KEYDOWN || wParam.toInt() == WM_SYSKEYDOWN
-                                if (down && info.vkCode == VK_ESCAPE) onEsc()
+                                if (info.vkCode == VK_ESCAPE) {
+                                    if (!down) escKey.up() else if (escKey.down()) onEsc()
+                                }
                             }
                         }
                         return user32.CallNextHookEx(keyboardHook, nCode, wParam, WinDef.LPARAM(Pointer.nativeValue(info.pointer)))
