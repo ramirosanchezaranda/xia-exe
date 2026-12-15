@@ -3,6 +3,7 @@ package com.controlxia.windows
 import com.controlxia.brain.tools.ActionCategory
 import com.controlxia.windows.actions.ComputerTool
 import com.controlxia.windows.actions.CursorAnimator
+import com.controlxia.windows.actions.HeldInputTracker
 import com.controlxia.windows.actions.InputDriver
 import com.controlxia.windows.actions.MouseButton
 import com.controlxia.windows.actions.MouseSpeed
@@ -81,6 +82,24 @@ class ComputerToolTest {
         assertTrue(c.run(args("action" to "key", "keys" to "nada+x")).isError)
         c.run(args("action" to "key_down", "keys" to "shift")); assertEquals("down 16", input.log.last())
         assertTrue(c.run(args("action" to "key_down", "keys" to "ctrl+a")).isError)
+    }
+    @Test fun `long text is typed in pieces and capped`() = runTest {
+        val c = computer(); c.shot(); input.log.clear()
+        val r = c.run(args("action" to "type", "text" to "a".repeat(100)))
+        assertEquals(listOf(40, 40, 20), input.log.map { it.removePrefix("type ").length })
+        assertTrue(r.text.contains("100 caracteres"))
+        input.log.clear()
+        val capped = c.run(args("action" to "type", "text" to "b".repeat(ComputerTool.MAX_TYPE_CHARS + 500)))
+        assertEquals(ComputerTool.MAX_TYPE_CHARS, input.log.sumOf { it.removePrefix("type ").length })
+        assertTrue(capped.text.contains("demasiado largo"))
+    }
+    @Test fun `held inputs are released together`() {
+        val tracker = HeldInputTracker(input)
+        tracker.press(MouseButton.LEFT); tracker.keyDown(16); tracker.keyDown(17); tracker.keyUp(17); input.log.clear()
+        tracker.releaseAll()
+        assertEquals(listOf("release LEFT", "up 16"), input.log)
+        input.log.clear(); tracker.releaseAll()
+        assertTrue(input.log.isEmpty())
     }
     @Test fun `scroll at a point`() = runTest {
         val c = computer(); c.shot()

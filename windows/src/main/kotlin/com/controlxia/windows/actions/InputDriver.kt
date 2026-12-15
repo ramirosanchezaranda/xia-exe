@@ -31,6 +31,29 @@ interface InputDriver {
     fun keys(codes: List<Int>)
     fun keyDown(code: Int)
     fun keyUp(code: Int)
+
+    /** Suelta lo que haya quedado apretado (botones del mouse y teclas). Si cortan una acción a la mitad, no se queda trabado. */
+    fun releaseAll() {}
+}
+
+/**
+ * Se acuerda de qué botones y teclas apretó [delegate] sin soltar, para poder soltarlos si se
+ * corta la tarea entre un «apretar» y un «soltar» (ej. un arrastre o una tecla de un juego).
+ */
+class HeldInputTracker(private val delegate: InputDriver) : InputDriver by delegate {
+    private val buttons = linkedSetOf<MouseButton>()
+    private val keys = linkedSetOf<Int>()
+
+    override fun press(b: MouseButton) { synchronized(this) { buttons += b }; delegate.press(b) }
+    override fun release(b: MouseButton) { synchronized(this) { buttons -= b }; delegate.release(b) }
+    override fun keyDown(code: Int) { synchronized(this) { keys += code }; delegate.keyDown(code) }
+    override fun keyUp(code: Int) { synchronized(this) { keys -= code }; delegate.keyUp(code) }
+
+    override fun releaseAll() {
+        val (b, k) = synchronized(this) { buttons.toList() to keys.toList().also { buttons.clear(); keys.clear() } }
+        b.forEach { runCatching { delegate.release(it) } }
+        k.forEach { runCatching { delegate.keyUp(it) } }
+    }
 }
 
 /** [InputDriver] con `java.awt.Robot` (y SendInput de Win32 para escribir con acentos). */

@@ -376,6 +376,7 @@ class AssistantController(
             reply.spoken.ifBlank { reply.error.orEmpty() }
         },
         steerRunning = { taskAssistant.steer(it) },
+        onStopped = ::releaseHeldInputs,
     )
 
     /** Minutos usados hoy del modo en vivo (la configuración los muestra). */
@@ -514,7 +515,7 @@ class AssistantController(
         // Mientras el modo en vivo está andando, se vigila el mouse y el teclado (el usuario tiene prioridad; Esc Esc corta).
         scope.launch {
             live.ui.map { it.state != LiveState.OFF && it.state != LiveState.ERROR }.distinctUntilChanged().collect { on ->
-                if (on) liveHooks.start() else liveHooks.stop()
+                if (on) liveHooks.start() else { liveHooks.stop(); releaseHeldInputs() }
             }
         }
         // Un error al conectar se muestra unos segundos en el indicador y después se limpia.
@@ -819,6 +820,12 @@ class AssistantController(
 
     private fun cancelTasks() {
         taskJobs.toList().forEach { it.cancel() }
+        releaseHeldInputs()
+    }
+
+    /** Suelta botones y teclas que una acción cortada pudo haber dejado apretados. */
+    private fun releaseHeldInputs() {
+        runCatching { toolset.input.releaseAll() }
     }
 
     /** Escucha una frase mientras hay una tarea en marcha y se la manda. */

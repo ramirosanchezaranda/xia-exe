@@ -194,13 +194,14 @@ class ComputerTool(
                 "scroll $direction $amount"
             }
             "type" -> {
-                val text = args.str("text")
-                if (text.isEmpty()) return error("Falta text para escribir.")
-                io {
-                    input.type(text)
-                    if (args.bool("press_enter")) input.keys(listOf(KeyEvent.VK_ENTER))
-                }
-                "escribí ${text.length} caracteres" + if (args.bool("press_enter")) " y apreté Enter" else ""
+                val full = args.str("text")
+                if (full.isEmpty()) return error("Falta text para escribir.")
+                val text = full.take(MAX_TYPE_CHARS)
+                // De a pedazos: entre uno y otro se puede cortar (Esc Esc, detener la tarea) sin esperar a que termine todo.
+                for (piece in text.chunked(TYPE_CHUNK)) io { input.type(piece) }
+                if (args.bool("press_enter")) io { input.keys(listOf(KeyEvent.VK_ENTER)) }
+                "escribí ${text.length} caracteres" + (if (text.length < full.length) " (el resto era demasiado largo)" else "") +
+                    if (args.bool("press_enter")) " y apreté Enter" else ""
             }
             "key" -> {
                 val codes = parseKeys(args.str("keys")) ?: return error("No reconozco la combinación «${args.str("keys")}».")
@@ -323,6 +324,8 @@ class ComputerTool(
     companion object {
         const val NAME = "computer"
         const val MAX_PATH_POINTS = 200
+        const val MAX_TYPE_CHARS = 4_000
+        private const val TYPE_CHUNK = 40
         private val REPEATABLE_ACTIONS = setOf("scroll", "key", "key_down", "key_up", "wait", "move")
         private val PRESSING_ACTIONS = setOf(
             "click", "double_click", "triple_click", "right_click", "middle_click", "mouse_down", "drag",

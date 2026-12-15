@@ -15,6 +15,8 @@ class JobTaskBackend(
     /** Hace la tarea y devuelve lo que hay que contarle al usuario. */
     private val run: suspend (goal: String, onProgress: (String) -> Unit) -> String,
     private val steerRunning: (String) -> Boolean,
+    /** Después de cortar una tarea (ej. para soltar el mouse o una tecla que haya dejado apretada). */
+    private val onStopped: () -> Unit = {},
 ) : TaskBackend {
 
     private var job: Job? = null
@@ -46,5 +48,6 @@ class JobTaskBackend(
     override fun stop() {
         val current = synchronized(this) { job.also { job = null } }
         current?.cancel()
+        if (current != null) runCatching(onStopped)
     }
 }

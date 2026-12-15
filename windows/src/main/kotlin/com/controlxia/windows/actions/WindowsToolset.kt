@@ -33,7 +33,7 @@ class WindowsToolset(
     val volume = VolumeTools(shell)
     val power = PowerTools(shell, scope)
 
-    val input: InputDriver = RobotInputDriver { robot }
+    val input: InputDriver = HeldInputTracker(RobotInputDriver { robot })
     val animator = CursorAnimator(input::move, input::position, mouseSpeed)
     /** Captura de pantalla y el monitor que se mira (el de la ventana activa); también las usa el modo en vivo. */
     val screenGrab: (Rectangle) -> java.awt.image.BufferedImage = { robot.createScreenCapture(it) }
