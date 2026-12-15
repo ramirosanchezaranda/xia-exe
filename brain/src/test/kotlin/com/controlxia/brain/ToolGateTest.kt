@@ -60,6 +60,21 @@ class ToolGateTest {
         assertEquals(2, c.asked)
     }
 
+    @Test fun `the gate asks with the category computed now`() = runTest {
+        val c = CountingConfirmer()
+        val gate = ToolGate({ if (it == ActionCategory.SENSITIVE) PermissionPolicy.ASK else PermissionPolicy.ALLOW }, c)
+        val dynamic = object : com.controlxia.brain.tools.DynamicCategory {
+            private val base = fake("d", ActionCategory.INPUT_CONTROL)
+            override val spec get() = base.spec
+            override val category get() = base.category
+            override suspend fun categoryNow(args: kotlinx.serialization.json.JsonObject) = ActionCategory.SENSITIVE
+            override suspend fun confirmationQuestionNow(args: kotlinx.serialization.json.JsonObject) = "¿Toco «Pagar»?"
+            override suspend fun run(args: kotlinx.serialization.json.JsonObject) = ToolResult("ok")
+        }
+        gate.run(dynamic, call("d"))
+        assertEquals(1, c.asked)
+    }
+
     @Test fun `denial is reported`() = runTest {
         val gate = ToolGate({ PermissionPolicy.ASK }, CountingConfirmer(answer = false))
         val out = gate.run(fake("a", ActionCategory.POWER), call("a"))

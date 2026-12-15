@@ -37,6 +37,16 @@ interface Tool {
     suspend fun run(args: JsonObject): ToolResult
 }
 
+/**
+ * Una tool cuya categoría depende del estado de ese momento (ej. qué botón hay
+ * bajo el cursor), que solo se puede leer suspendiendo. La puerta de permisos
+ * usa estas dos en lugar de [Tool.categoryFor] y [Tool.confirmationQuestion].
+ */
+interface DynamicCategory : Tool {
+    suspend fun categoryNow(args: JsonObject): ActionCategory
+    suspend fun confirmationQuestionNow(args: JsonObject): String
+}
+
 /** Resultado de una tool: texto para el LLM (o para decir) y una imagen opcional. */
 data class ToolResult(
     val text: String,

@@ -3,6 +3,7 @@ package com.controlxia.brain.agent
 import com.controlxia.brain.llm.ToolCall
 import com.controlxia.brain.tools.ActionCategory
 import com.controlxia.brain.tools.Confirmer
+import com.controlxia.brain.tools.DynamicCategory
 import com.controlxia.brain.tools.PermissionPolicy
 import com.controlxia.brain.tools.PermissionStore
 import com.controlxia.brain.tools.Tool
@@ -85,7 +86,8 @@ class ToolGate(
 
     /** Devuelve null si la acción puede ejecutarse, o la acción rechazada con el motivo. */
     private suspend fun authorize(tool: Tool, call: ToolCall): ExecutedAction? {
-        val category = tool.categoryFor(call.arguments)
+        val dynamic = tool as? DynamicCategory
+        val category = dynamic?.categoryNow(call.arguments) ?: tool.categoryFor(call.arguments)
         return when (permissions.policy(category)) {
             PermissionPolicy.ALLOW -> null
             PermissionPolicy.BLOCK -> action(call, "Acción bloqueada por el usuario en la configuración.", ActionStatus.BLOCKED)
@@ -93,7 +95,7 @@ class ToolGate(
                 // Lo delicado (enviar, comprar, borrar) se pregunta cada vez, no una por pedido.
                 if (category in approved && category != ActionCategory.SENSITIVE) {
                     null
-                } else if (confirmer.confirm(tool.confirmationQuestion(call.arguments))) {
+                } else if (confirmer.confirm(dynamic?.confirmationQuestionNow(call.arguments) ?: tool.confirmationQuestion(call.arguments))) {
                     approved += category
                     null
                 } else {

@@ -203,20 +203,21 @@ class ScreenShooter(
     private val elements: suspend () -> List<ScreenElement>,
     private val dpiScale: () -> Double,
     private val maxWidth: Int = 1366,
+    private val clockMs: () -> Long = System::currentTimeMillis,
 ) {
     @Volatile var last: Shot? = null
         private set
+
+    /** Última lista de elementos de UI Automation y cuándo se leyó (para no releerla en cada clic). */
+    @Volatile private var cached: List<ScreenElement> = emptyList()
+    @Volatile private var cachedAt = Long.MIN_VALUE / 2
 
     /** Captura sin achicar de [last], para hacer zoom. Null si [last] vino del modo en vivo. */
     @Volatile private var raw: BufferedImage? = null
 
     suspend fun shoot(mode: CoordinateMode, withMarks: Boolean): Shot {
         val area = bounds()
-        val found = if (withMarks) {
-            try { elements() } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { emptyList() }
-        } else {
-            emptyList()
-        }
+        val found = if (withMarks) readElements(fresh = true) else emptyList()
         return withContext(Dispatchers.IO) {
             val image = grab(area)
             val small = FrameCodec.downscale(image, maxWidth)
@@ -228,6 +229,34 @@ class ScreenShooter(
             raw = image
             Shot(encoded.bytes, ShotMapping(area, encoded.width, encoded.height, mode), marks).also { last = it }
         }
+    }
+
+    private suspend fun readElements(fresh: Boolean): List<ScreenElement> {
+        val now = clockMs()
+        if (!fresh && now - cachedAt in 0..ELEMENTS_TTL_MS) return cached
+        val list = try {
+            elements()
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            emptyList()
+        }
+        cached = list
+        cachedAt = clockMs()
+        return list
+    }
+
+    /**
+     * El elemento con nombre más chico que hay AHORA bajo ese punto (coordenadas del modelo),
+     * leyendo UI Automation (con una caché corta). A diferencia de [markAt], no depende de
+     * que la última captura tenga marcas: sirve en el modo en vivo.
+     */
+    suspend fun elementAt(x: Int, y: Int): ScreenElement? {
+        val shot = last ?: return null
+        val phys = physicalOf(shot.mapping.toScreen(x, y))
+        return readElements(fresh = false)
+            .filter { it.name.isNotBlank() && Rectangle(it.x, it.y, it.width, it.height).contains(phys) }
+            .minByOrNull { it.width.toLong() * it.height }
     }
 
     /** JPEG ampliado de una zona de la última captura (en sus coordenadas). No cambia [last]. */
@@ -279,6 +308,10 @@ class ScreenShooter(
         val phys = physicalOf(shot.mapping.toScreen(x, y))
         return shot.marks.filter { Rectangle(it.x, it.y, it.width, it.height).contains(phys) }
             .minByOrNull { it.width.toLong() * it.height }
+    }
+
+    private companion object {
+        const val ELEMENTS_TTL_MS = 1_500L
     }
 
     private fun imageRect(e: ScreenElement, area: Rectangle, width: Int, height: Int, scale: Double): Rectangle {

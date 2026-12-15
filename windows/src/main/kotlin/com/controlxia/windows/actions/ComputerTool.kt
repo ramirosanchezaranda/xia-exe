@@ -3,6 +3,7 @@ package com.controlxia.windows.actions
 import com.controlxia.brain.llm.ImageData
 import com.controlxia.brain.llm.ToolSpec
 import com.controlxia.brain.tools.ActionCategory
+import com.controlxia.brain.tools.DynamicCategory
 import com.controlxia.brain.tools.Tool
 import com.controlxia.brain.tools.ToolResult
 import com.controlxia.brain.tools.bool
@@ -42,7 +43,7 @@ class ComputerTool(
     /** Punto físico donde está por tocar (para el "pulso" de la pizarra). */
     private val onAct: (physX: Int, physY: Int) -> Unit = { _, _ -> },
     private val settleMs: Long = 400,
-) : Tool {
+) : Tool, DynamicCategory {
 
     private val actions = if (live) ALL_ACTIONS - setOf("screenshot", "zoom") else ALL_ACTIONS
 
@@ -89,10 +90,37 @@ class ComputerTool(
         else -> if (targetMark(args)?.let { ScreenControl.isSensitiveLabel(it.name) } == true) ActionCategory.SENSITIVE else category
     }
 
-    override fun confirmationQuestion(args: JsonObject): String = when (categoryFor(args)) {
-        ActionCategory.SENSITIVE -> "¿Toco «${targetMark(args)?.name.orEmpty()}»?"
+    override fun confirmationQuestion(args: JsonObject): String = question(categoryFor(args), targetMark(args))
+
+    /**
+     * Lo mismo que [categoryFor], pero mirando UI Automation en este momento: en el modo en
+     * vivo la captura no trae marcas, así que sin esto un clic en «Pagar» no se detectaría.
+     */
+    override suspend fun categoryNow(args: JsonObject): ActionCategory {
+        val sync = categoryFor(args)
+        if (sync != category) return sync
+        return if (freshTarget(args)?.let { ScreenControl.isSensitiveLabel(it.name) } == true) ActionCategory.SENSITIVE else sync
+    }
+
+    override suspend fun confirmationQuestionNow(args: JsonObject): String {
+        val cat = categoryNow(args)
+        return question(cat, if (cat == ActionCategory.SENSITIVE) targetMark(args) ?: freshTarget(args) else null)
+    }
+
+    private fun question(cat: ActionCategory, mark: ScreenElement?): String = when (cat) {
+        ActionCategory.SENSITIVE -> "¿Toco «${mark?.name.orEmpty()}»?"
         ActionCategory.SCREEN_READ -> "¿Miro la pantalla? La captura se envía al LLM."
         else -> "¿Te dejo que maneje el mouse y el teclado para esto?"
+    }
+
+    /** Lo que hay ahora bajo el punto donde va a apretar el mouse (clics, mouse_down y el inicio de un drag). */
+    private suspend fun freshTarget(args: JsonObject): ScreenElement? {
+        if (args.str("action") !in PRESSING_ACTIONS) return null
+        val pair = args.strOrNull("path")?.trim()?.split(Regex("[\\s;]+"))?.firstOrNull()?.split(',')
+            ?.mapNotNull { it.trim().toIntOrNull() }?.takeIf { it.size == 2 }?.let { it[0] to it[1] }
+        val x = pair?.first ?: args.intOrNull("x") ?: return null
+        val y = pair?.second ?: args.intOrNull("y") ?: return null
+        return shooter.elementAt(x, y)
     }
 
     override fun progressText(args: JsonObject): String = args.strOrNull("intent")?.let { "$it…" } ?: when (args.str("action")) {
@@ -292,6 +320,9 @@ class ComputerTool(
     companion object {
         const val NAME = "computer"
         const val MAX_PATH_POINTS = 200
+        private val PRESSING_ACTIONS = setOf(
+            "click", "double_click", "triple_click", "right_click", "middle_click", "mouse_down", "drag",
+        )
         val ALL_ACTIONS = listOf(
             "screenshot", "zoom", "click", "double_click", "triple_click", "right_click", "middle_click",
             "mouse_down", "mouse_up", "move", "drag", "scroll", "type", "key", "key_down", "key_up", "wait",

@@ -9,6 +9,7 @@ import com.controlxia.windows.actions.MouseSpeed
 import com.controlxia.windows.actions.ScreenElement
 import com.controlxia.windows.screen.CoordinateMode
 import com.controlxia.windows.screen.ScreenShooter
+import com.controlxia.windows.screen.ShotMapping
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
@@ -95,6 +96,19 @@ class ComputerToolTest {
         assertEquals(ActionCategory.SCREEN_READ, c.categoryFor(args("action" to "screenshot")))
         assertEquals(ActionCategory.INFO, c.categoryFor(args("action" to "wait")))
         assertEquals("¿Toco «Enviar»?", c.confirmationQuestion(args("action" to "click", "element" to 12)))
+    }
+    @Test fun `live mode detects a sensitive button without marks`() = runTest {
+        // En vivo la captura se adopta sin marcas: la categoría sale de leer UI Automation ahora.
+        shooter.adopt(ShotMapping(Rectangle(0, 0, 1920, 1080), 1366, 768, CoordinateMode.NORMALIZED_1000))
+        val c = computer(live = true)
+        val onSend = args("action" to "click", "x" to 495, "y" to 480)
+        assertEquals(ActionCategory.INPUT_CONTROL, c.categoryFor(onSend))                 // la versión sin consulta no lo ve
+        assertEquals(ActionCategory.SENSITIVE, c.categoryNow(onSend))
+        assertEquals("¿Toco «Enviar»?", c.confirmationQuestionNow(onSend))
+        assertEquals(ActionCategory.SENSITIVE, c.categoryNow(args("action" to "drag", "path" to "495,480 600,600")))
+        assertEquals(ActionCategory.INPUT_CONTROL, c.categoryNow(args("action" to "click", "x" to 100, "y" to 100)))
+        assertEquals(ActionCategory.INPUT_CONTROL, c.categoryNow(args("action" to "scroll", "x" to 495, "y" to 480)))
+        assertEquals(ActionCategory.INFO, c.categoryNow(args("action" to "wait")))
     }
     @Test fun `fresh screenshot after acting except in live mode`() = runTest {
         val c = computer(); c.shot(); assertNotNull(c.run(args("action" to "click", "x" to 1, "y" to 1)).image)
