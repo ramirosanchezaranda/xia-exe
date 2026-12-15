@@ -92,7 +92,7 @@ fun TestScope.harness(
         tools = { listOf(fakeTap) + extraTools },
         permissions = { policy },
         audio = audio,
-        frames = frames,
+        frameSource = { frames },
         activity = UserActivity({ testScheduler.currentTime }),
         confirmer = confirmer,
         usage = usage,

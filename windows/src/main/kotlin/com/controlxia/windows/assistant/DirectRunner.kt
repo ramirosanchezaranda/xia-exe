@@ -93,6 +93,7 @@ class DirectRunner(
         DirectCommands.ScreenOff -> if (allowed(ActionCategory.LOCK_SCREEN, "¿Apago la pantalla?")) {
             Win32.monitorsOff(); "Listo"
         } else "Listo, no la apago."
+        DirectCommands.LiveMode -> null // lo atiende el controlador
     }
 
     private suspend fun tapChecked(number: Int): String {

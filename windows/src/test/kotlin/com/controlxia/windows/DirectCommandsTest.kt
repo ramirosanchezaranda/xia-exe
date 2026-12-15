@@ -87,6 +87,17 @@ class DirectCommandsTest {
     }
 
     @Test
+    fun live_mode_phrases() {
+        assertEquals(DirectCommands.LiveMode, p("modo en vivo"))
+        assertEquals(DirectCommands.LiveMode, p("Xia, activá el modo en vivo"))
+        assertEquals(DirectCommands.LiveMode, p("tomá el control"))
+        assertEquals(DirectCommands.LiveMode, p("entrá en modo en vivo"))
+        assertEquals(DirectCommands.LiveMode, p("poné el modo vivo"))
+        assertNull(p("qué es el modo en vivo"))
+        assertNull(p("contame del modo en vivo"))
+    }
+
+    @Test
     fun lo_demas_va_al_modelo() {
         assertNull(p("contame un chiste"))
         assertNull(p("cuál es la capital de Francia"))

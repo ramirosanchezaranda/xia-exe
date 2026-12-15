@@ -35,9 +35,12 @@ class WindowsToolset(
 
     val input: InputDriver = RobotInputDriver { robot }
     val animator = CursorAnimator(input::move, input::position, mouseSpeed)
+    /** Captura de pantalla y el monitor que se mira (el de la ventana activa); también las usa el modo en vivo. */
+    val screenGrab: (Rectangle) -> java.awt.image.BufferedImage = { robot.createScreenCapture(it) }
+    val screenBounds: () -> Rectangle = { Win32.foregroundMonitorBounds() ?: primaryBounds() }
     val shooter = ScreenShooter(
-        grab = { robot.createScreenCapture(it) },
-        bounds = { Win32.foregroundMonitorBounds() ?: primaryBounds() },
+        grab = screenGrab,
+        bounds = screenBounds,
         elements = { control.read().elements },
         dpiScale = { primaryScale() },
     )

@@ -81,7 +81,8 @@ class LiveController(
     private val tools: () -> List<Tool>,
     permissions: PermissionStore,
     private val audio: LiveAudio,
-    private val frames: FrameSource?,
+    /** Se pregunta al iniciar: el ajuste "mandar la pantalla" puede cambiar entre una sesión y otra. */
+    private val frameSource: () -> FrameSource?,
     private val activity: UserActivity,
     private val confirmer: LiveConfirmer,
     private val usage: LiveUsage,
@@ -94,6 +95,7 @@ class LiveController(
     val ui: StateFlow<LiveUi> = _ui.asStateFlow()
 
     @Volatile private var active = false
+    @Volatile private var frames: FrameSource? = null
     val isActive: Boolean get() = active
 
     /** La puerta de herramientas de esta sesión (también la usa el do_steps del modo en vivo). */
@@ -132,6 +134,7 @@ class LiveController(
         if (usage.remainingSeconds(dailyMinutes()) <= 0) return "Ya usaste los minutos de hoy del modo en vivo."
         val cfg = config()
             ?: return "Para el modo en vivo necesito una clave de Gemini (o OpenAI). Cargala en Configuración → En vivo."
+        frames = frameSource()
         val setup = LiveSetup(
             model = cfg.model,
             apiKey = cfg.apiKey,
@@ -171,7 +174,7 @@ class LiveController(
         jobs += scope.launch { for (call in calls) runToolCall(call) }
         jobs += scope.launch { watchConfirmations() }
         jobs += scope.launch { tick() }
-        if (frames != null && s.capabilities.continuousVideo) jobs += scope.launch { streamFrames(s, frames) }
+        frames?.let { source -> if (s.capabilities.continuousVideo) jobs += scope.launch { streamFrames(s, source) } }
         _ui.update { it.copy(state = LiveState.LISTENING, status = "") }
         return null
     }

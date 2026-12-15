@@ -1,8 +1,14 @@
 package com.controlxia.windows.assistant
 
 import com.controlxia.brain.agent.Assistant
+import com.controlxia.brain.live.GeminiLiveSession
+import com.controlxia.brain.live.LiveProvider
+import com.controlxia.brain.live.OpenAiRealtimeSession
+import com.controlxia.brain.llm.HttpJson
+import com.controlxia.brain.tools.Tool
 import com.controlxia.brain.llm.LlmProviderType
 import com.controlxia.brain.tools.Confirmer
+import com.controlxia.windows.actions.ComputerTool
 import com.controlxia.windows.actions.ScheduledAlert
 import com.controlxia.windows.actions.TimerService
 import com.controlxia.windows.actions.WindowsToolset
@@ -46,6 +52,16 @@ import com.controlxia.windows.input.DoubleEscDetector
 import com.controlxia.windows.input.InputHooks
 import com.controlxia.windows.input.UI_CATEGORIES
 import com.controlxia.windows.input.UserActivity
+import com.controlxia.windows.live.AudioPlayer
+import com.controlxia.windows.live.FrameSource
+import com.controlxia.windows.live.LiveConfig
+import com.controlxia.windows.live.LiveConfirmer
+import com.controlxia.windows.live.LiveController
+import com.controlxia.windows.live.LiveState
+import com.controlxia.windows.live.LiveUi
+import com.controlxia.windows.live.LiveUsage
+import com.controlxia.windows.live.ScreenFeed
+import com.controlxia.windows.live.WindowsLiveAudio
 import com.controlxia.windows.screen.CoordinateMode
 import com.controlxia.windows.voice.CloudWhisper
 import com.controlxia.windows.voice.LocalWhisper
@@ -63,6 +79,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -84,6 +101,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
 import java.util.Locale
+import java.util.concurrent.TimeUnit
 
 /** Fase de la interacción, para el ícono de la bandeja y el indicador flotante (RF-06). */
 enum class Phase { STARTING, IDLE, PAUSED, LISTENING, THINKING, SPEAKING, CONFIRMING }
@@ -232,6 +250,147 @@ class AssistantController(
         },
     )
 
+    // ------------------------------------------------------------ Modo en vivo
+
+    private val liveHotkey = GlobalHotkey { toggleLive() }
+    private val liveEscs = DoubleEscDetector(System::currentTimeMillis)
+    private val liveHooks = InputHooks(
+        onUserInput = { live.onUserInput() },
+        onEsc = { if (liveEscs.onEsc()) live.onDoubleEsc() },
+    )
+    private val liveStarting = java.util.concurrent.atomic.AtomicBoolean(false)
+    @Volatile private var liveId = ""
+
+    /** El servicio en vivo mantiene el WebSocket abierto sin tráfico: sin tope de lectura, con latido. */
+    private val liveHttp = HttpJson.client.newBuilder()
+        .readTimeout(0, TimeUnit.SECONDS)
+        .pingInterval(20, TimeUnit.SECONDS)
+        .build()
+
+    /** Gemini da coordenadas de 0 a 999; OpenAI, píxeles de la captura. */
+    private fun liveCoordinateMode(): CoordinateMode =
+        if (settings.current.live.provider == LiveProvider.GEMINI) CoordinateMode.NORMALIZED_1000 else CoordinateMode.PIXELS
+
+    /** El mouse del modo en vivo: sin capturas ni zoom (el modelo ya ve la pantalla por el video). */
+    private val liveComputer by lazy {
+        ComputerTool(
+            toolset.shooter, toolset.input, toolset.animator,
+            mode = ::liveCoordinateMode, live = true,
+            onAct = { x, y -> board.pulse(x, y) },
+        )
+    }
+
+    private val liveSteps by lazy {
+        StepsTool(
+            byName = { name -> if (name == ComputerTool.NAME) liveComputer else toolset.all.firstOrNull { it.spec.name == name } },
+            gate = { live.gate },
+            snapshot = { runCatching { toolset.control.read() }.getOrNull() },
+        )
+    }
+
+    /** Todas las herramientas a la vez (el modelo en vivo ve la pantalla): las de Windows, MCP y pizarra. */
+    private fun liveTools(): List<Tool> =
+        toolGroups(vision = true, steps = liveSteps).flatMap { it.tools }.map {
+            when (it.spec.name) {
+                ComputerTool.NAME -> liveComputer
+                StepsTool.NAME -> liveSteps
+                else -> it
+            }
+        }.distinctBy { it.spec.name }
+
+    private fun liveConfig(): LiveConfig? {
+        val prefs = settings.current.live
+        val key = secrets.get(SecretStore.llmKey(prefs.provider.keyFrom))
+        if (key.isBlank()) return null
+        return LiveConfig(
+            provider = prefs.provider,
+            model = prefs.modelOrDefault(),
+            apiKey = key,
+            voice = prefs.voiceOrDefault(),
+            agentName = settings.current.agentName,
+            customInstructions = settings.current.customInstructions,
+        )
+    }
+
+    private val liveConfirmer = LiveConfirmer({ stt?.newSession() })
+
+    val live = LiveController(
+        scope = scope,
+        sessionFactory = { if (it == LiveProvider.GEMINI) GeminiLiveSession(liveHttp) else OpenAiRealtimeSession(liveHttp) },
+        config = ::liveConfig,
+        tools = ::liveTools,
+        permissions = { settings.current.policy(it) },
+        audio = WindowsLiveAudio(mic, AudioPlayer(), restoreSink = { wakeSink }),
+        frameSource = {
+            if (!settings.current.live.sendScreen) null
+            else FrameSource(
+                ScreenFeed(toolset.screenGrab, toolset.screenBounds, ::liveCoordinateMode, toolset.shooter::adopt)::next,
+            )
+        },
+        activity = activity,
+        confirmer = liveConfirmer,
+        usage = LiveUsage(),
+        dailyMinutes = { settings.current.live.dailyMinutes },
+        board = board,
+        onExchange = { user, model -> recordLiveExchange(user, model) },
+        bargeInLevel = { settings.current.live.bargeInLevel },
+    )
+
+    val liveUi: StateFlow<LiveUi> get() = live.ui
+
+    /** Prende o apaga el modo en vivo (atajo, voz o ícono de la bandeja). */
+    fun toggleLive() {
+        if (live.isActive) {
+            live.stop("Listo.")
+            return
+        }
+        scope.launch { startLive() }
+    }
+
+    /** El usuario contestó Sí o No a una pregunta del modo en vivo (botones del indicador). */
+    fun answerLiveConfirmation(yes: Boolean) = liveConfirmer.answer(yes)
+
+    private suspend fun startLive() {
+        if (!liveStarting.compareAndSet(false, true)) return
+        try {
+            // El modo en vivo se hace cargo: se corta lo que estaba pasando en el modo normal.
+            tts.stop()
+            hideJob?.cancel()
+            pendingConfirmation?.complete(false)
+            cancelTasks()
+            // Que la sesión de voz suelte el micrófono antes de que lo tome el modo en vivo.
+            withTimeoutOrNull(2_000) { sessionJob?.cancelAndJoin() }
+            _ui.update {
+                it.copy(overlayVisible = false, phase = idlePhase(), status = "", confirmQuestion = null, transcript = "")
+            }
+            liveId = java.util.UUID.randomUUID().toString()
+            val message = live.start()
+            if (message != null) {
+                _notices.tryEmit(Notice("Modo en vivo", message))
+                say(message)
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.e("Modo en vivo", e)
+            live.stop("Error: ${e.message}")
+        } finally {
+            liveStarting.set(false)
+        }
+    }
+
+    private fun recordLiveExchange(user: String, model: String) {
+        if (!settings.current.historyEnabled) return
+        history.add(HistoryEntry(System.currentTimeMillis(), user, model, listOf("en vivo"), liveId))
+    }
+
+    private fun applyLiveHotkey() {
+        liveHotkey.register(settings.current.live.hotkey)?.let { error ->
+            Log.e(error)
+            _notices.tryEmit(Notice("Atajo del modo en vivo", error))
+        }
+    }
+
     /** Si el usuario está usando la PC, espera a que pare. Devuelve el motivo si se rindió. */
     private suspend fun waitForUserToStop(): String? {
         if (!activity.isActive()) return null
@@ -253,6 +412,7 @@ class AssistantController(
             runCatching { (tts as? SapiTextToSpeech)?.prewarm() }.onFailure { Log.e("Voz de Windows", it) }
         }
         applyHotkey()
+        applyLiveHotkey()
         Autostart.apply(settings.current.autostart)?.let { Log.i(it) }
         reloadVoice()
         // Cambios de configuración que requieren rearmar la escucha.
@@ -268,6 +428,16 @@ class AssistantController(
         scope.launch {
             settings.state.map { it.hotkey }.distinctUntilChanged().drop(1)
                 .debounce(SETTINGS_DEBOUNCE_MS).collect { applyHotkey() }
+        }
+        scope.launch {
+            settings.state.map { it.live.hotkey }.distinctUntilChanged().drop(1)
+                .debounce(SETTINGS_DEBOUNCE_MS).collect { applyLiveHotkey() }
+        }
+        // Mientras el modo en vivo está andando, se vigila el mouse y el teclado (el usuario tiene prioridad; Esc Esc corta).
+        scope.launch {
+            live.ui.map { it.state != LiveState.OFF && it.state != LiveState.ERROR }.distinctUntilChanged().collect { on ->
+                if (on) liveHooks.start() else liveHooks.stop()
+            }
         }
         scope.launch {
             settings.state.map { it.autostart }.distinctUntilChanged().drop(1).collect {
@@ -301,7 +471,7 @@ class AssistantController(
             val s = settings.current
             wakeSink.replace(null)
             if (s.listeningPaused) {
-                mic.stop()
+                if (!live.isActive) mic.stop()
                 _ui.update { it.copy(phase = Phase.PAUSED, wakeStatus = "Escucha pausada") }
                 return@launch
             }
@@ -314,7 +484,7 @@ class AssistantController(
             reloadTranscriber()
             val (engine, status) = buildWakeEngine(s, model)
             wakeSink.replace(engine)
-            val micError = runCatching { mic.sink = wakeSink; mic.start() }.exceptionOrNull()
+            val micError = runCatching { if (!live.isActive) mic.sink = wakeSink; mic.start() }.exceptionOrNull()
             if (micError != null) Log.e("Micrófono", micError)
 
             _ui.update {
@@ -379,9 +549,8 @@ class AssistantController(
         scope.launch { say(message) }
     }
 
-    private fun toolGroups(): List<ToolGroup> {
+    private fun toolGroups(vision: Boolean = hasVision(), steps: Tool = this.steps): List<ToolGroup> {
         // Sin visión, el modelo no puede ver capturas: ni se le ofrecen ni el mouse por coordenadas.
-        val vision = hasVision()
         val integrations = ToolGroup(
             "integraciones", "instalar o desconectar integraciones con programas (MCP)",
             listOf("integracion", "integraciones", "mcp", "instala", "conecta", "desconecta", "plugin", "complemento", "extension"),
@@ -501,6 +670,7 @@ class AssistantController(
 
     /** Palabra de activación o atajo: empieza a escuchar un pedido. */
     fun activate() {
+        if (live.isActive || liveStarting.get()) return
         val phase = _ui.value.phase
         if (phase == Phase.CONFIRMING) return
         // RF-08: si está hablando o pensando, se calla y escucha.
@@ -694,6 +864,19 @@ class AssistantController(
         }
         // Lo cotidiano se resuelve sin el modelo: al instante y sin gastar tokens.
         DirectCommands.parse(text, settings.current.agentName, _ui.value.numbers.isNotEmpty())?.let { command ->
+            if (command == DirectCommands.LiveMode) {
+                // Los pedidos del teléfono nunca prenden el modo en vivo: abre el micrófono de la PC.
+                if (kotlin.coroutines.coroutineContext[RemoteRequest.Key] != null) {
+                    val reply = "El modo en vivo se prende desde la PC."
+                    addLine(ChatLine(Speaker.ASSISTANT, reply))
+                    _ui.update { it.copy(phase = Phase.SPEAKING, response = reply, status = "") }
+                    return
+                }
+                toggleLive()
+                _ui.update { it.copy(overlayVisible = false, phase = idlePhase(), status = "", transcript = "") }
+                // La conversación normal termina acá: el micrófono pasa al modo en vivo.
+                throw CancellationException("Modo en vivo")
+            }
             val answer = runCatching { direct.run(command) }.onFailure { Log.e("Comando directo", it) }.getOrNull()
             if (answer != null) {
                 assistant.remember(text, answer)

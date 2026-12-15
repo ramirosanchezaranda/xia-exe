@@ -29,6 +29,8 @@ object DirectCommands {
     data class Timer(val seconds: Int) : Command
     data object Lock : Command
     data object ScreenOff : Command
+    /** Prende o apaga el modo en vivo; lo atiende el controlador, no el [DirectRunner]. */
+    data object LiveMode : Command
 
     fun parse(text: String, agentName: String = "", numbersVisible: Boolean = false): Command? {
         val n = clean(text, agentName)
@@ -138,6 +140,11 @@ object DirectCommands {
         // Energía (lo que apaga o reinicia va al modelo, que pide confirmación)
         add(Regex("bloquea(?:r)?(?: la)? (?:pc|compu|computadora|pantalla|sesion)") to { _, _ -> Lock })
         add(Regex("apaga(?:r)? (?:la )?pantalla") to { _, _ -> ScreenOff })
+        // Modo en vivo
+        add(
+            Regex("^(?:(?:activa|pone|entra en|pasa a|inicia)\\s+(?:el\\s+)?)?modo\\s+(?:en\\s+)?vivo$|^toma\\s+el\\s+control$") to
+                { _, _ -> LiveMode },
+        )
     }
 
     /** "Escribí Hola Mundo" → "Hola Mundo" (con mayúsculas y signos como se dijeron). */
