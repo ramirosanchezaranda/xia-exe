@@ -113,6 +113,37 @@ object FrameCodec {
     }
 
     fun encodeWithinBudget(img: BufferedImage, maxBytes: Int = MAX_BYTES): ByteArray = encodeSized(img, maxBytes).bytes
+
+    const val SIGNATURE_WIDTH = 32
+    const val SIGNATURE_HEIGHT = 18
+    private const val SAMPLES_PER_AXIS = 4
+    private const val CHANGE_THRESHOLD = 2.0
+
+    /** Una miniatura en grises de 32×18 para saber si la pantalla cambió, sin comparar toda la imagen. */
+    fun signature(img: BufferedImage): IntArray {
+        val out = IntArray(SIGNATURE_WIDTH * SIGNATURE_HEIGHT)
+        val cellW = img.width / SIGNATURE_WIDTH.toDouble()
+        val cellH = img.height / SIGNATURE_HEIGHT.toDouble()
+        for (cy in 0 until SIGNATURE_HEIGHT) for (cx in 0 until SIGNATURE_WIDTH) {
+            var sum = 0
+            for (sy in 0 until SAMPLES_PER_AXIS) for (sx in 0 until SAMPLES_PER_AXIS) {
+                val x = ((cx + (sx + 0.5) / SAMPLES_PER_AXIS) * cellW).toInt().coerceIn(0, img.width - 1)
+                val y = ((cy + (sy + 0.5) / SAMPLES_PER_AXIS) * cellH).toInt().coerceIn(0, img.height - 1)
+                val rgb = img.getRGB(x, y)
+                sum += (((rgb shr 16) and 0xFF) * 299 + ((rgb shr 8) and 0xFF) * 587 + (rgb and 0xFF) * 114) / 1000
+            }
+            out[cy * SIGNATURE_WIDTH + cx] = sum / (SAMPLES_PER_AXIS * SAMPLES_PER_AXIS)
+        }
+        return out
+    }
+
+    /** True si la diferencia media entre dos firmas pasa de 2 (sobre 255): un cursor o un reloj no cuentan. */
+    fun changed(a: IntArray, b: IntArray): Boolean {
+        if (a.size != b.size) return true
+        var total = 0L
+        for (i in a.indices) total += kotlin.math.abs(a[i] - b[i])
+        return total.toDouble() / a.size > CHANGE_THRESHOLD
+    }
 }
 
 /** Las marcas numeradas que se dibujan sobre la captura (set-of-marks). */
