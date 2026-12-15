@@ -9,7 +9,6 @@ import com.controlxia.brain.llm.LlmProviderFactory
 import com.controlxia.brain.llm.LlmResponse
 import com.controlxia.brain.llm.ToolCall
 import com.controlxia.brain.llm.ToolSpec
-import com.controlxia.brain.tools.ActionCategory
 import com.controlxia.brain.tools.Confirmer
 import com.controlxia.brain.tools.PermissionPolicy
 import com.controlxia.brain.tools.PermissionStore
@@ -63,7 +62,12 @@ class Assistant(
      * `load_tools` para que el modelo pida otro si le falta.
      */
     private val toolGroups: (() -> List<ToolGroup>)? = null,
+    /** Corre antes de cada tool ya autorizada: null para seguir, o el motivo para no hacerla. */
+    beforeTool: suspend (Tool, ToolCall) -> String? = { _, _ -> null },
 ) {
+
+    /** Permisos y guardia de repeticiones de este asistente (la comparte el `do_steps`). */
+    val gate = ToolGate(permissions, confirmer, MAX_IDENTICAL_CALLS, beforeTool)
 
     /** Grupos usados en los últimos pedidos: siguen disponibles para "y ahora…". */
     private val recentGroups = ArrayDeque<Set<String>>()
@@ -104,10 +108,9 @@ class Assistant(
             }
         }
         val actions = mutableListOf<ExecutedAction>()
-        // Dentro de un mismo pedido, una categoría confirmada no se vuelve a preguntar.
-        val approved = mutableSetOf<ActionCategory>()
-        // Cuántas veces se pidió cada acción idéntica en este pedido.
-        val repeats = mutableMapOf<String, Int>()
+        // Dentro de un mismo pedido, una categoría confirmada no se vuelve a preguntar
+        // y una acción idéntica no se repite más de MAX_IDENTICAL_CALLS veces.
+        gate.reset()
         var checked = false
         var claimedText: String? = null
 
@@ -147,35 +150,13 @@ class Assistant(
                 val results = mutableListOf<Pair<Tool?, ToolResult>>()
                 for (call in response.toolCalls) {
                     val tool = byName[call.name]
-                    val signature = call.name + call.arguments.toString()
-                    val count = (repeats[signature] ?: 0) + 1
-                    repeats[signature] = count
-                    val result = when {
-                        denied -> ToolResult("No ejecutado: el usuario canceló el pedido.", isError = true)
-                        count > MAX_IDENTICAL_CALLS -> ToolResult(
-                            "No repitas esta acción con los mismos datos: ya se ejecutó. Si no dio el resultado " +
-                                "esperado, probá otra herramienta o decile al usuario qué pasó.",
-                            isError = true,
-                        )
-                        tool == null -> ToolResult("La herramienta ${call.name} no existe o está bloqueada.", isError = true)
-                        else -> {
-                            val outcome = authorize(tool, call, approved)
-                            if (outcome != null) {
-                                if (outcome.status == ActionStatus.DENIED) denied = true
-                                actions += outcome
-                                ToolResult(outcome.result, isError = true)
-                            } else {
-                                onProgress(tool.progressText(call.arguments))
-                                runTool(tool, call).also { r ->
-                                    actions += ExecutedAction(
-                                        tool = call.name,
-                                        arguments = call.arguments,
-                                        result = r.text,
-                                        status = if (r.isError) ActionStatus.FAILED else ActionStatus.DONE,
-                                    )
-                                }
-                            }
-                        }
+                    val result = if (denied) {
+                        ToolResult("No ejecutado: el usuario canceló el pedido.", isError = true)
+                    } else {
+                        val outcome = gate.run(tool, call, onProgress)
+                        if (outcome.denied) denied = true
+                        outcome.action?.let { actions += it }
+                        outcome.result
                     }
                     results += tool to result
                     memory.add(
@@ -220,40 +201,6 @@ class Assistant(
             memory.add(ChatMessage(ChatRole.ASSISTANT, "(error: ${e.message})"))
             return AssistantReply(spoken, actions, error = e.message)
         }
-    }
-
-    /** Devuelve null si la acción puede ejecutarse, o el motivo por el que no. */
-    private suspend fun authorize(
-        tool: Tool,
-        call: ToolCall,
-        approved: MutableSet<ActionCategory>,
-    ): ExecutedAction? {
-        val category = tool.categoryFor(call.arguments)
-        return when (permissions.policy(category)) {
-            PermissionPolicy.ALLOW -> null
-            PermissionPolicy.BLOCK -> ExecutedAction(
-                call.name, call.arguments, "Acción bloqueada por el usuario en la configuración.", ActionStatus.BLOCKED,
-            )
-            PermissionPolicy.ASK -> {
-                // Lo delicado (enviar, comprar, borrar) se pregunta cada vez, no una por pedido.
-                if (category in approved && category != ActionCategory.SENSITIVE) {
-                    null
-                } else if (confirmer.confirm(tool.confirmationQuestion(call.arguments))) {
-                    approved += category
-                    null
-                } else {
-                    ExecutedAction(call.name, call.arguments, "El usuario no autorizó la acción.", ActionStatus.DENIED)
-                }
-            }
-        }
-    }
-
-    private suspend fun runTool(tool: Tool, call: ToolCall): ToolResult = try {
-        tool.run(call.arguments)
-    } catch (e: CancellationException) {
-        throw e
-    } catch (e: Exception) {
-        ToolResult("Error al ejecutar ${call.name}: ${e.message}", isError = true)
     }
 
     private companion object {
