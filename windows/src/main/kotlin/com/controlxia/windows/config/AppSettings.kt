@@ -3,6 +3,7 @@ package com.controlxia.windows.config
 import com.controlxia.brain.llm.LlmProviderType
 import com.controlxia.brain.tools.ActionCategory
 import com.controlxia.brain.tools.PermissionPolicy
+import com.controlxia.windows.actions.MouseSpeed
 import com.controlxia.windows.mcp.McpServerConfig
 import com.controlxia.windows.voice.WhisperModel
 import kotlinx.serialization.Serializable
@@ -108,6 +109,8 @@ data class AppSettings(
     /** Cuántos segundos de silencio cierran la conversación (4 a 15). */
     val followUpSeconds: Int = 8,
     val onboardingDone: Boolean = false,
+    /** Velocidad con la que el agente mueve el mouse. */
+    val mouseSpeed: MouseSpeed = MouseSpeed.FAST,
 ) {
     fun policy(category: ActionCategory): PermissionPolicy =
         permissions[category] ?: category.defaultPolicy
