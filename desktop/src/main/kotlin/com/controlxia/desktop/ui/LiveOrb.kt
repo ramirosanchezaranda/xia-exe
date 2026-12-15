@@ -119,7 +119,7 @@ fun LiveOrb(ui: LiveUi, controller: AssistantController) {
     )
     LaunchedEffect(panel) { state.size = DpSize(ORB_WIDTH, ORB_MARGIN_TOP + ORB_HEIGHT + panel) }
     Window(
-        onCloseRequest = { controller.toggleLive() },
+        onCloseRequest = { controller.stopLive() },
         state = state,
         title = Texts.TRAY_LIVE,
         undecorated = true,
@@ -150,7 +150,7 @@ fun LiveOrb(ui: LiveUi, controller: AssistantController) {
                         typing = typing,
                         onTyping = { typing = !typing },
                         onMute = { controller.live.setMuted(!ui.muted) },
-                        onStop = { typing = false; controller.toggleLive() },
+                        onStop = { typing = false; controller.stopLive() },
                     )
                     when {
                         confirming -> ConfirmPanel(ui.confirmQuestion.orEmpty(), controller)

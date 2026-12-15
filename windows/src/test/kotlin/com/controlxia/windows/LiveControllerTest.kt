@@ -10,6 +10,7 @@ import com.controlxia.windows.live.FrameSource
 import com.controlxia.windows.screen.CoordinateMode
 import com.controlxia.windows.screen.ShotMapping
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.advanceTimeBy
 import java.awt.Rectangle
 import com.controlxia.windows.live.LivePrompt
@@ -115,6 +116,36 @@ class LiveControllerTest {
         h.session.emit(LiveEvent.ToolCancel(listOf("c9"))); runCurrent()
         h.session.emit(LiveEvent.ToolCall("c9", "fake_tap", JsonObject(emptyMap()))); settle()
         assertEquals("Cancelado.", h.session.results["c9"]!!.text)
+    }
+
+    @Test fun `calls left in the queue do not run in the next session`() = runTest {
+        val gate = kotlinx.coroutines.CompletableDeferred<Unit>()
+        var ran = 0
+        val slow = tool("slow_tap", "x", ActionCategory.INFO) { ran++; gate.await(); ToolResult("tarde") }
+        val h = harness(extraTools = listOf(slow)); h.controller.start()
+        h.session.emit(LiveEvent.ToolCall("a", "slow_tap", JsonObject(emptyMap())))
+        h.session.emit(LiveEvent.ToolCall("b", "slow_tap", JsonObject(emptyMap()))); runCurrent()
+        assertEquals(1, ran)
+        h.controller.stop("Paré."); settle()
+        h.controller.start(); settle()
+        assertEquals(1, ran)                                     // «b» quedó en la sesión vieja
+        assertEquals(LiveState.LISTENING, h.controller.ui.value.state)
+        gate.complete(Unit)
+        h.session.emit(LiveEvent.ToolCall("c", "slow_tap", JsonObject(emptyMap()))); settle()
+        assertEquals("tarde", h.session.results["c"]!!.text)
+        assertEquals(LiveState.LISTENING, h.controller.ui.value.state)
+    }
+
+    @Test fun `stopping while connecting leaves the session off`() = runTest {
+        val h = harness(connectDelayMs = 5_000)
+        val starting = backgroundScope.launch { h.controller.start() }
+        runCurrent()
+        assertEquals(LiveState.CONNECTING, h.controller.ui.value.state)
+        h.controller.stop("Listo."); advanceTimeBy(6_000); runCurrent()
+        assertTrue(starting.isCompleted)
+        assertFalse(h.controller.isActive)
+        assertEquals(LiveState.OFF, h.controller.ui.value.state)
+        assertTrue(h.session.closed); assertTrue(h.audio.played.isEmpty())   // nunca llegó a abrir el micrófono
     }
 
     @Test fun `typed text goes to the session and stop plays the chime and clears audio`() = runTest {

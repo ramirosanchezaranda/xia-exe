@@ -124,7 +124,10 @@ class LiveController(
     @Volatile private var session: RealtimeSession? = null
     private val echo = EchoGate()
     private val jobs = mutableListOf<Job>()
-    private val calls = Channel<LiveEvent.ToolCall>(Channel.UNLIMITED)
+    /** Cada sesión tiene su cola: lo que quedó pendiente al cortar no corre en la sesión siguiente. */
+    @Volatile private var calls = Channel<LiveEvent.ToolCall>(Channel.UNLIMITED)
+    /** Sube con cada [start] y cada [stop]: así un start que sigue conectando sabe que lo cortaron. */
+    @Volatile private var generation = 0
     @Volatile private var running: Pair<String, Job>? = null
     private val cancelledIds = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
     @Volatile private var queued = 0
@@ -152,6 +155,9 @@ class LiveController(
             voice = cfg.voice,
             googleSearch = cfg.provider == LiveProvider.GEMINI,
         )
+        val mine = ++generation
+        calls = Channel(Channel.UNLIMITED)
+        queued = 0
         gate.reset()
         cancelledIds.clear()
         userBuf.clear(); modelBuf.clear(); newTurn = true; failures = 0; pendingSeconds = 0
@@ -168,6 +174,11 @@ class LiveController(
             _ui.value = LiveUi(state = LiveState.ERROR, status = message)
             return message
         }
+        if (mine != generation) {
+            // Lo cortaron (■, Esc Esc, atajo) mientras conectaba: no se enciende nada.
+            s.close()
+            return null
+        }
         session = s
         active = true
         try {
@@ -180,7 +191,8 @@ class LiveController(
             return message
         }
         jobs += scope.launch { s.events.collect { handle(it) } }
-        jobs += scope.launch { for (call in calls) runToolCall(call) }
+        val queue = calls
+        jobs += scope.launch { for (call in queue) runToolCall(call) }
         jobs += scope.launch { watchConfirmations() }
         jobs += scope.launch { tick() }
         frames?.let { source -> if (s.capabilities.continuousVideo) jobs += scope.launch { streamFrames(s, source) } }
@@ -190,7 +202,9 @@ class LiveController(
 
     fun stop(reason: String = "") {
         val wasActive = active
+        generation++
         active = false
+        calls.cancel()
         taskStatus = ""
         lastNotesApp = null
         tasks?.stop()

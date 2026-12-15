@@ -29,7 +29,7 @@ import java.nio.file.Files
 import java.time.LocalDate
 
 /** Un servicio en vivo de mentira: guarda lo que se le manda y deja emitir eventos a mano. */
-class FakeSession(continuous: Boolean) : RealtimeSession {
+class FakeSession(continuous: Boolean, private val connectDelayMs: Long = 0) : RealtimeSession {
     override val capabilities = LiveCapabilities(continuous, if (continuous) 1_000 else 3_000, 16_000)
     private val channel = Channel<LiveEvent>(Channel.UNLIMITED)
     override val events: Flow<LiveEvent> = channel.receiveAsFlow()
@@ -43,7 +43,7 @@ class FakeSession(continuous: Boolean) : RealtimeSession {
     var closed = false
 
     fun emit(e: LiveEvent) { channel.trySend(e) }
-    override suspend fun connect(setup: LiveSetup) { this.setup = setup; connected = true }
+    override suspend fun connect(setup: LiveSetup) { if (connectDelayMs > 0) kotlinx.coroutines.delay(connectDelayMs); this.setup = setup; connected = true }
     override suspend fun reconnect() { reconnects++ }
     override fun sendAudio(pcm16k: ShortArray) { audioSent += pcm16k }
     override fun sendFrame(jpeg: ByteArray): Boolean { framesSent++; return true }
@@ -81,8 +81,9 @@ fun TestScope.harness(
     tasks: TaskBackend? = null,
     notes: (String) -> String = { "" },
     foreground: () -> String? = { null },
+    connectDelayMs: Long = 0,
 ): Harness {
-    val session = FakeSession(continuous)
+    val session = FakeSession(continuous, connectDelayMs)
     val audio = FakeAudio()
     val confirmer = LiveConfirmer({ null })
     val usageFile = Files.createTempFile("cxia-live-usage", ".json").toFile().apply { delete() }

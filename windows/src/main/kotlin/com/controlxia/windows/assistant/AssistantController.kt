@@ -411,12 +411,16 @@ class AssistantController(
 
     /** Prende o apaga el modo en vivo (atajo, voz o ícono de la bandeja). */
     fun toggleLive() {
-        if (live.isActive) {
+        // También mientras conecta: si no, el segundo toque se perdía y la sesión arrancaba igual.
+        if (live.isActive || live.ui.value.state == LiveState.CONNECTING) {
             live.stop("Listo.")
             return
         }
         scope.launch { startLive() }
     }
+
+    /** Corta el modo en vivo (o cierra su error); a diferencia de [toggleLive], nunca arranca uno nuevo. */
+    fun stopLive() = live.stop("Listo.")
 
     /** El usuario contestó Sí o No a una pregunta del modo en vivo (botones del indicador). */
     fun answerLiveConfirmation(yes: Boolean) = liveConfirmer.answer(yes)
