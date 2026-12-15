@@ -47,7 +47,7 @@ class WindowsToolset(
     val all: List<Tool> by lazy { groups(vision = true).flatMap { it.tools } }
 
     /** Grupos de herramientas. Sin [vision], no se ofrece `computer` (capturas y mouse por coordenadas). */
-    fun groups(vision: Boolean, extra: List<ToolGroup> = emptyList()): List<ToolGroup> {
+    fun groups(vision: Boolean, extra: List<ToolGroup> = emptyList(), steps: Tool? = null): List<ToolGroup> {
         val byName = (InfoTools.all() + apps.all() + WebTools.all() + volume.all() + timers.tools() + power.all() +
             listOf(computer) + typing.all() + control.tools() + WindowManager.tools() + Shortcuts.tools()).associateBy { it.spec.name }
         fun pick(vararg names: String) = names.mapNotNull { byName[it] }
@@ -67,13 +67,13 @@ class WindowsToolset(
                 "programa", "tocar botones, escribir en campos y usar comandos (pestañas, guardar, copiar) en el programa activo",
                 listOf("toca", "toque", "clic", "click", "boton", "campo", "escribi", "escribe", "pestana", "guarda", "copia", "pega", "corta", "deshace",
                     "rehace", "selecciona", "negrita", "cursiva", "subraya", "recarga", "atras", "adelante", "zoom", "menu", "numero", "completa", "busca en", "marca"),
-                pick("screen_read", "screen_tap", "screen_type", "app_command"),
+                pick("screen_read", "screen_tap", "screen_type", "app_command") + listOfNotNull(steps),
             ),
             ToolGroup(
                 "pantalla", "ver la pantalla y usar mouse y teclado como una persona: clics, arrastrar, dibujar, atajos y juegos",
                 listOf("pantalla", "mira", "ves", "mouse", "raton", "clic", "arrastra", "dibuja", "pinta", "juga", "flecha",
                     "tecla", "teclado", "atajo", "scroll"),
-                pick(ComputerTool.NAME, "type_text", "press_keys"),
+                pick(ComputerTool.NAME, "type_text", "press_keys") + listOfNotNull(steps),
                 needsVision = true,
             ),
             ToolGroup(

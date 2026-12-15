@@ -43,10 +43,11 @@ class ToolGate(
     /** Olvida solo las repeticiones (ej. el usuario volvió a hablar). */
     fun resetRepeats() = repeats.clear()
 
-    suspend fun run(tool: Tool?, call: ToolCall, onProgress: (String) -> Unit = {}): GateOutcome {
+    /** [countRepeats] es false para los pasos de una tanda (do_steps), donde repetir una tecla es normal. */
+    suspend fun run(tool: Tool?, call: ToolCall, onProgress: (String) -> Unit = {}, countRepeats: Boolean = true): GateOutcome {
         val signature = call.name + call.arguments.toString()
-        val count = (repeats[signature] ?: 0) + 1
-        repeats[signature] = count
+        val count = if (countRepeats) (repeats[signature] ?: 0) + 1 else 0
+        if (countRepeats) repeats[signature] = count
         if (count > maxIdenticalCalls) {
             return GateOutcome(
                 ToolResult(

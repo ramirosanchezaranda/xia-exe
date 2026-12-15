@@ -33,6 +33,7 @@ import com.controlxia.brain.tools.ToolGroup
 import com.controlxia.brain.tools.ToolRouter
 import com.controlxia.windows.actions.ScreenElement
 import com.controlxia.windows.actions.ScreenSnapshot
+import com.controlxia.windows.actions.StepsTool
 import com.controlxia.windows.mcp.McpManager
 import com.controlxia.windows.phone.PhoneAnswer
 import com.controlxia.windows.phone.PhoneLink
@@ -193,6 +194,16 @@ class AssistantController(
         onEsc = { if (escs.onEsc()) scope.launch { dismiss() } },
     )
 
+    /** Varias acciones seguidas en una sola llamada; cada paso pasa por la misma puerta de permisos. */
+    private val steps = StepsTool(
+        byName = { name ->
+            toolset.all.firstOrNull { it.spec.name == name }
+                ?.takeIf { hasVision() || it.spec.name !in WindowsToolset.VISION_TOOLS }
+        },
+        gate = { assistant.gate },
+        snapshot = { runCatching { toolset.control.read() }.getOrNull() },
+    )
+
     val assistant = Assistant(
         llmConfigs = { llm.activeChain() },
         tools = { emptyList() },
@@ -349,7 +360,7 @@ class AssistantController(
             listOf("integracion", "integraciones", "mcp", "instala", "conecta", "desconecta", "plugin", "complemento", "extension"),
             mcp.voiceTools(),
         )
-        return toolset.groups(vision, mcp.toolGroups() + integrations)
+        return toolset.groups(vision, mcp.toolGroups() + integrations, steps)
     }
 
     // ------------------------------------------------------------ Teléfono
@@ -861,6 +872,7 @@ class AssistantController(
             captura, usá element si hay una marca con número o coordenadas x,y. Después de cada acción recibís
             una captura nueva. Seguí hasta terminar toda la tarea sin pedir permiso para cada paso. Si podés
             resolverlo con un atajo de teclado o con una herramienta directa (open_app, open_url), preferí eso.
+            Para varias acciones seguidas en el mismo programa usá do_steps en una sola llamada.
             Si el usuario agrega algo mientras trabajás, tenelo en cuenta desde el paso siguiente.
             ${if (hasVision()) "" else NO_VISION_NOTE}
             Nunca borres archivos ni envíes mensajes o compras sin que el usuario lo haya pedido explícitamente.

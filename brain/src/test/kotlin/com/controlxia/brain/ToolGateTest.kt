@@ -99,4 +99,12 @@ class ToolGateTest {
         assertEquals("La herramienta zzz no existe o está bloqueada.", out.result.text)
         assertNull(out.action)
     }
+
+    @Test fun `calls inside a batch do not count as repeats`() = runTest {
+        val gate = ToolGate({ PermissionPolicy.ALLOW }, CountingConfirmer())
+        val t = fake("key", ActionCategory.INFO)
+        repeat(5) { assertFalse(gate.run(t, call("key", """{"k":"left"}"""), countRepeats = false).result.isError) }
+        // y tampoco gastan el cupo de la llamada suelta
+        assertFalse(gate.run(t, call("key", """{"k":"left"}""")).result.isError)
+    }
 }

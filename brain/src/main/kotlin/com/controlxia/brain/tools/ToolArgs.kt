@@ -58,6 +58,14 @@ class SchemaBuilder {
             put("description", description)
         }
 
+    /** Un arreglo de objetos; el bloque describe los campos de cada objeto. */
+    fun objectArray(name: String, description: String, required: Boolean = false, items: SchemaBuilder.() -> Unit) =
+        prop(name, required) {
+            put("type", "array")
+            put("description", description)
+            put("items", SchemaBuilder().apply(items).build())
+        }
+
     private fun prop(name: String, isRequired: Boolean, block: kotlinx.serialization.json.JsonObjectBuilder.() -> Unit) {
         props[name] = buildJsonObject(block)
         if (isRequired) required += name
