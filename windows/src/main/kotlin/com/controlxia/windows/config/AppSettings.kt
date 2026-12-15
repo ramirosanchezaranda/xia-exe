@@ -1,5 +1,6 @@
 package com.controlxia.windows.config
 
+import com.controlxia.brain.live.LiveProvider
 import com.controlxia.brain.llm.LlmProviderType
 import com.controlxia.brain.tools.ActionCategory
 import com.controlxia.brain.tools.PermissionPolicy
@@ -96,6 +97,27 @@ data class OverlayStyle(
     val opacity: Float = 0.92f,
 )
 
+/** Modo en vivo: hablar de corrido con el agente mientras ve la pantalla. */
+@Serializable
+data class LivePreferences(
+    val provider: LiveProvider = LiveProvider.GEMINI,
+    /** Vacío = el primero de la lista del servicio. */
+    val model: String = "",
+    val voice: String = "",
+    val hotkey: String = "Ctrl+Alt+Space",
+    /** Mandar capturas de la pantalla mientras dura la sesión. */
+    val sendScreen: Boolean = true,
+    /** Cuánto tiene que estar quieto el usuario para que el agente siga usando el mouse. */
+    val resumeAfterMs: Long = 2_000,
+    /** Tope de minutos por día (0 = sin tope): el audio en vivo se cobra por minuto. */
+    val dailyMinutes: Int = 60,
+    /** Nivel de volumen del micrófono con el que se corta al agente cuando habla (con parlantes). */
+    val bargeInLevel: Int = 1_800,
+) {
+    fun modelOrDefault() = model.ifBlank { provider.models.first() }
+    fun voiceOrDefault() = voice.ifBlank { provider.voices.first() }
+}
+
 @Serializable
 data class AppSettings(
     val agentName: String = "Xia",
@@ -127,6 +149,9 @@ data class AppSettings(
     val agentIntroShown: Boolean = false,
     /** Aspecto de la pizarra que el agente muestra sobre la pantalla. */
     val overlay: OverlayStyle = OverlayStyle(),
+    val live: LivePreferences = LivePreferences(),
+    /** Instrucciones propias que se suman al comportamiento del agente (tono, costumbres, datos). */
+    val customInstructions: String = "",
 ) {
     fun policy(category: ActionCategory): PermissionPolicy =
         permissions[category] ?: category.defaultPolicy

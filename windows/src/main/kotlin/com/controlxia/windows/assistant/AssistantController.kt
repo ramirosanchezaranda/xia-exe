@@ -274,6 +274,9 @@ class AssistantController(
                 Autostart.apply(it)?.let { msg -> _notices.tryEmit(Notice("Arranque automático", msg)) }
             }
         }
+        scope.launch {
+            settings.state.map { it.live.resumeAfterMs }.distinctUntilChanged().collect { activity.resumeAfterMs = it }
+        }
         // Mientras haya algo en la pizarra, se sacan cada medio segundo las marcas que ya vencieron.
         scope.launch {
             board.state.map { it.items.isNotEmpty() }.distinctUntilChanged().collectLatest { any ->
@@ -915,7 +918,7 @@ class AssistantController(
             Si te falta un dato (por ejemplo, el nombre de un archivo), preguntalo en una sola frase corta.
             Si una acción fue cancelada o bloqueada por el usuario, no la reintentes por otro camino.
             Al terminar, resumí en una frase lo que hiciste.
-        """.trimIndent()
+        """.trimIndent() + s.customInstructions.trim().let { if (it.isEmpty()) "" else "\n\nInstrucciones del usuario: $it" }
     }
 
     private companion object {
