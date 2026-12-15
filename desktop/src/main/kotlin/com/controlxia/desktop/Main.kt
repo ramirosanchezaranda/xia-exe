@@ -1,6 +1,7 @@
 package com.controlxia.desktop
 
 import androidx.compose.runtime.LaunchedEffect
+import kotlinx.coroutines.delay
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -11,6 +12,7 @@ import androidx.compose.ui.window.Tray
 import androidx.compose.ui.window.application
 import androidx.compose.ui.window.rememberTrayState
 import com.controlxia.desktop.ui.AppContext
+import com.controlxia.desktop.ui.BoardOverlay
 import com.controlxia.desktop.ui.OnboardingWindow
 import com.controlxia.desktop.ui.NumbersOverlay
 import com.controlxia.desktop.ui.OverlayWindow
@@ -25,6 +27,8 @@ import com.controlxia.windows.config.SecretStore
 import com.controlxia.windows.config.SettingsRepository
 import com.controlxia.windows.platform.SingleInstance
 import javax.swing.JOptionPane
+
+private const val BOARD_LINGER_MS = 8_000L
 
 /**
  * Punto de entrada. `--tray` (lo usa el arranque con Windows) inicia
@@ -55,6 +59,16 @@ fun main(args: Array<String>) {
         val s by settings.state.collectAsState()
         var settingsOpen by remember { mutableStateOf(!startInTray || !s.onboardingDone) }
         val trayState = rememberTrayState()
+        // La ventana de la pizarra queda abierta mientras el agente trabaja y unos segundos después de la última marca,
+        // para que los destellos de cada clic no tengan que crear una ventana nueva cada vez.
+        val board by controller.board.state.collectAsState()
+        var boardWindow by remember { mutableStateOf(false) }
+        LaunchedEffect(board.items.isNotEmpty(), ui.taskRunning) {
+            if (board.items.isNotEmpty() || ui.taskRunning) boardWindow = true else {
+                delay(BOARD_LINGER_MS)
+                boardWindow = false
+            }
+        }
 
         LaunchedEffect(Unit) {
             controller.notices.collect { trayState.sendNotification(Notification(it.title, it.message, Notification.Type.Info)) }
@@ -80,6 +94,7 @@ fun main(args: Array<String>) {
 
         if (ui.overlayVisible) OverlayWindow(ui, controller)
         if (ui.numbers.isNotEmpty()) NumbersOverlay(ui.numbers)
+        if (boardWindow) BoardOverlay(board, s.overlay)
 
         if (settingsOpen) {
             if (!s.onboardingDone) {

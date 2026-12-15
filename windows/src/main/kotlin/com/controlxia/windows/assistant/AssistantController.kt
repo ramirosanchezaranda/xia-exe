@@ -34,6 +34,8 @@ import com.controlxia.brain.tools.ToolRouter
 import com.controlxia.windows.actions.ScreenElement
 import com.controlxia.windows.actions.ScreenSnapshot
 import com.controlxia.windows.actions.StepsTool
+import com.controlxia.windows.overlay.OverlayBoard
+import com.controlxia.windows.overlay.boardTools
 import com.controlxia.windows.mcp.McpManager
 import com.controlxia.windows.phone.PhoneAnswer
 import com.controlxia.windows.phone.PhoneLink
@@ -68,6 +70,7 @@ import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
@@ -139,12 +142,24 @@ class AssistantController(
     private val mic = Microphone()
     private val hotkey = GlobalHotkey { activate() }
     val timers = TimerService(scope)
+    /** Lo que el agente dibuja sobre la pantalla: tarjetas, marcas, flechas y destellos. */
+    val board = OverlayBoard()
     private val toolset = WindowsToolset(
         shell, scope, timers,
         mouseSpeed = { settings.current.mouseSpeed },
         coordinateMode = { screenCoordinateMode() },
-        onAct = { _, _ -> onAgentActs() },
+        onAct = { x, y ->
+            board.pulse(x, y)
+            onAgentActs()
+        },
     )
+    private val boardTools by lazy {
+        boardTools(
+            board,
+            { n -> toolset.shooter.last?.marks?.firstOrNull { it.number == n } ?: toolset.control.elementByNumber(n) },
+            toolset.shooter::toPhysical,
+        )
+    }
     val mcp = McpManager(settings, secrets, scope) { toolset.apps.apps().map { it.name } }
     private var numbersJob: Job? = null
     private val direct = DirectRunner(
@@ -259,6 +274,15 @@ class AssistantController(
                 Autostart.apply(it)?.let { msg -> _notices.tryEmit(Notice("Arranque automático", msg)) }
             }
         }
+        // Mientras haya algo en la pizarra, se sacan cada medio segundo las marcas que ya vencieron.
+        scope.launch {
+            board.state.map { it.items.isNotEmpty() }.distinctUntilChanged().collectLatest { any ->
+                while (any) {
+                    delay(BOARD_PRUNE_MS)
+                    board.prune()
+                }
+            }
+        }
         scope.launch {
             settings.state.map { it.agentName }.distinctUntilChanged().collect { name ->
                 _ui.update { it.copy(agentName = name) }
@@ -360,7 +384,13 @@ class AssistantController(
             listOf("integracion", "integraciones", "mcp", "instala", "conecta", "desconecta", "plugin", "complemento", "extension"),
             mcp.voiceTools(),
         )
-        return toolset.groups(vision, mcp.toolGroups() + integrations, steps)
+        val pizarra = ToolGroup(
+            "pizarra", "mostrar tarjetas, listas y marcas sobre la pantalla para explicar o enseñar",
+            listOf("mostrame", "mostra", "marca", "marcalas", "senala", "resalta", "ideas", "pasos", "lista", "tarjeta", "pizarra",
+                "ensename", "explicame", "donde esta", "donde queda"),
+            boardTools,
+        )
+        return toolset.groups(vision, mcp.toolGroups() + integrations + pizarra, steps)
     }
 
     // ------------------------------------------------------------ Teléfono
@@ -873,6 +903,7 @@ class AssistantController(
             una captura nueva. Seguí hasta terminar toda la tarea sin pedir permiso para cada paso. Si podés
             resolverlo con un atajo de teclado o con una herramienta directa (open_app, open_url), preferí eso.
             Para varias acciones seguidas en el mismo programa usá do_steps en una sola llamada.
+            Si te piden mostrar ideas o pasos en pantalla, usá overlay_card y tildá cada viñeta con overlay_check a medida que la hacés.
             Si el usuario agrega algo mientras trabajás, tenelo en cuenta desde el paso siguiente.
             ${if (hasVision()) "" else NO_VISION_NOTE}
             Nunca borres archivos ni envíes mensajes o compras sin que el usuario lo haya pedido explícitamente.
@@ -890,6 +921,7 @@ class AssistantController(
     private companion object {
         const val NO_VISION_NOTE = "No ves la pantalla: usá screen_read y screen_tap. Si te piden dibujar, jugar o tocar algo sin " +
             "nombre, explicá que hace falta un modelo con visión en Configuración → Cerebro → Modelo para controlar la pantalla."
+        const val BOARD_PRUNE_MS = 500L
         const val CONFIRM_TIMEOUT_MS = 20_000L
         const val HIDE_AFTER_MS = 6_000L
         const val TYPED_HIDE_AFTER_MS = 30_000L

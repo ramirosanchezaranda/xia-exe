@@ -21,12 +21,6 @@ import androidx.compose.ui.window.Window
 import androidx.compose.ui.window.WindowPosition
 import androidx.compose.ui.window.rememberWindowState
 import com.controlxia.windows.actions.ScreenElement
-import com.controlxia.windows.config.AppPaths
-import com.sun.jna.Native
-import com.sun.jna.platform.win32.User32
-import com.sun.jna.platform.win32.WinDef
-import com.sun.jna.platform.win32.WinUser
-import java.awt.GraphicsEnvironment
 import java.awt.Rectangle
 
 /**
@@ -35,12 +29,7 @@ import java.awt.Rectangle
  */
 @Composable
 fun NumbersOverlay(numbers: List<ScreenElement>) {
-    // Las coordenadas de UI Automation son píxeles reales; las ventanas de Java usan píxeles escalados.
-    val (bounds, scale) = remember {
-        val env = GraphicsEnvironment.getLocalGraphicsEnvironment()
-        val union = env.screenDevices.map { it.defaultConfiguration.bounds }.reduce { a, b -> a.union(b) }
-        union to env.defaultScreenDevice.defaultConfiguration.defaultTransform.scaleX
-    }
+    val (bounds, scale) = remember { screenUnion() }
     val state = rememberWindowState(
         position = WindowPosition(bounds.x.dp, bounds.y.dp),
         size = DpSize(bounds.width.dp, bounds.height.dp),
@@ -78,18 +67,3 @@ private fun Badge(e: ScreenElement, bounds: Rectangle, scale: Double) {
         Text("${e.number}", color = Color.White, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
     }
 }
-
-/** Que los clics atraviesen la ventana y lleguen al programa de abajo. */
-private fun makeClickThrough(window: java.awt.Window) {
-    if (!AppPaths.isWindows) return
-    runCatching {
-        val hwnd = WinDef.HWND(Native.getWindowPointer(window))
-        val style = User32.INSTANCE.GetWindowLong(hwnd, WinUser.GWL_EXSTYLE)
-        User32.INSTANCE.SetWindowLong(hwnd, WinUser.GWL_EXSTYLE, style or WS_EX_LAYERED or WS_EX_TRANSPARENT or WS_EX_TOOLWINDOW or WS_EX_NOACTIVATE)
-    }
-}
-
-private const val WS_EX_LAYERED = 0x00080000
-private const val WS_EX_TRANSPARENT = 0x00000020
-private const val WS_EX_TOOLWINDOW = 0x00000080
-private const val WS_EX_NOACTIVATE = 0x08000000

@@ -29,7 +29,7 @@ class WindowsToolset(
     private val robot by lazy { Robot().apply { autoDelay = 0 } }
 
     val apps = AppTools(shell)
-    val control = ScreenControl(shell)
+    val control = ScreenControl(shell, onAct)
     val volume = VolumeTools(shell)
     val power = PowerTools(shell, scope)
 

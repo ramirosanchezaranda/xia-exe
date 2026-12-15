@@ -33,7 +33,11 @@ data class ScreenSnapshot(val process: String, val title: String, val elements: 
  * menús de la ventana activa con un número, y los toca o escribe en ellos.
  * Funciona con cualquier modelo, sin capturas ni visión.
  */
-class ScreenControl(private val shell: PowerShellHost) {
+class ScreenControl(
+    private val shell: PowerShellHost,
+    /** Punto físico justo antes de tocar o escribir (para el destello de la pizarra y el aviso de primera vez). */
+    private val onAct: (x: Int, y: Int) -> Unit = { _, _ -> },
+) {
 
     @Volatile var last: ScreenSnapshot? = null
         private set
@@ -48,6 +52,7 @@ class ScreenControl(private val shell: PowerShellHost) {
 
     /** Toca el elemento [number] de la última lectura. */
     suspend fun tap(number: Int): String {
+        announce(number)
         val result = run("[XiaUia]::Tap($number)")
         if (result.startsWith("ERR:")) throw IllegalStateException(result.removePrefix("ERR:"))
         delay(SETTLE_MS)
@@ -56,6 +61,7 @@ class ScreenControl(private val shell: PowerShellHost) {
 
     /** Escribe [text] en el elemento [number]; si no acepta el valor directo, lo enfoca y tipea. */
     suspend fun type(number: Int, text: String, submit: Boolean): String {
+        announce(number)
         val result = run("[XiaUia]::SetText($number, ${psQuote(text)})")
         if (result.startsWith("ERR:")) throw IllegalStateException(result.removePrefix("ERR:"))
         if (result.startsWith("FOCUS")) {
@@ -72,6 +78,13 @@ class ScreenControl(private val shell: PowerShellHost) {
         val snapshot = last ?: read()
         return AppTools.bestMatch(label, snapshot.elements) { it.name }
             ?: AppTools.bestMatch(label, read().elements) { it.name }
+    }
+
+    /** El elemento [number] de la última lectura, si hay. */
+    fun elementByNumber(number: Int): ScreenElement? = last?.elements?.firstOrNull { it.number == number }
+
+    private fun announce(number: Int) {
+        elementByNumber(number)?.let { onAct(it.x + it.width / 2, it.y + it.height / 2) }
     }
 
     fun describe(number: Int): String =
