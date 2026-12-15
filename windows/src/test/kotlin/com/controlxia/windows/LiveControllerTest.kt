@@ -14,9 +14,12 @@ import kotlinx.coroutines.test.advanceTimeBy
 import java.awt.Rectangle
 import com.controlxia.windows.live.LivePrompt
 import com.controlxia.windows.live.LiveState
+import com.controlxia.windows.live.TaskBackend
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
@@ -116,7 +119,7 @@ class LiveControllerTest {
 
     @Test fun `typed text goes to the session and stop plays the chime and clears audio`() = runTest {
         val h = harness(); h.controller.start()
-        h.controller.sendText("hacelo más grande"); assertEquals(listOf("hacelo más grande"), h.session.texts)
+        h.controller.sendText("hacelo más grande"); assertEquals(listOf("hacelo más grande"), h.session.textsSent)
         h.controller.stop("fin"); assertTrue(h.audio.cleared); assertTrue(h.session.closed)
         assertEquals("fin", h.controller.ui.value.status); assertNull(h.session.results["x"])
     }
@@ -199,5 +202,63 @@ class LiveControllerTest {
     @Test fun `elapsed and remaining time are shown`() = runTest {
         val h = harness(remainingSeconds = 100); h.controller.start(); advanceTimeBy(5_050); runCurrent()
         assertEquals(5, h.controller.ui.value.elapsedSeconds); assertEquals(95, h.controller.ui.value.remainingSeconds)
+    }
+
+    private class FakeTasks : TaskBackend {
+        override var running = false
+        var goal = ""
+        val steers = mutableListOf<String>()
+        var stopped = false
+        lateinit var done: (String) -> Unit
+        override fun start(goal: String, onProgress: (String) -> Unit, onDone: (String) -> Unit): Boolean {
+            if (running) return false
+            running = true; this.goal = goal
+            done = { running = false; onDone(it) }
+            onProgress("Abriendo Illustrator…")
+            return true
+        }
+        override fun steer(text: String) = running.also { if (it) steers += text }
+        override fun stop() { stopped = true; running = false }
+    }
+
+    @Test fun `do_task starts in background and reports when done`() = runTest {
+        val tasks = FakeTasks(); val h = harness(tasks = tasks); h.controller.start()
+        h.session.emit(LiveEvent.ToolCall("c1", "do_task", buildJsonObject { put("goal", "dibujá un reloj escolar") })); settle()
+        assertEquals("dibujá un reloj escolar", tasks.goal)
+        assertTrue(h.session.results["c1"]!!.text.startsWith("Empecé"))
+        assertEquals("Abriendo Illustrator…", h.controller.ui.value.status)
+        tasks.done("Listo, dibujé el reloj."); settle()
+        assertTrue(h.session.textsSent.last().endsWith("La tarea terminó: Listo, dibujé el reloj."))
+        assertEquals("", h.controller.ui.value.status)
+    }
+
+    @Test fun `steer and stop reach the running task`() = runTest {
+        val tasks = FakeTasks(); val h = harness(tasks = tasks); h.controller.start()
+        h.session.emit(LiveEvent.ToolCall("c1", "do_task", buildJsonObject { put("goal", "reloj") }))
+        h.session.emit(LiveEvent.ToolCall("c2", "steer_task", buildJsonObject { put("text", "agregá los números más rápido") })); settle()
+        assertEquals(listOf("agregá los números más rápido"), tasks.steers)
+        h.controller.onDoubleEsc(); runCurrent(); assertTrue(tasks.stopped)
+    }
+
+    @Test fun `realtime ui actions wait for the running task`() = runTest {
+        val tasks = FakeTasks(); val h = harness(tasks = tasks); h.controller.start()
+        h.session.emit(LiveEvent.ToolCall("c1", "do_task", buildJsonObject { put("goal", "reloj") }))
+        h.session.emit(LiveEvent.ToolCall("c2", "fake_tap", JsonObject(emptyMap()))); settle()
+        assertEquals("Hay una tarea en curso; para cambiarla usá steer_task o stop_task.", h.session.results["c2"]!!.text)
+    }
+
+    @Test fun `a second do_task while one runs is refused and stop_task ends it`() = runTest {
+        val tasks = FakeTasks(); val h = harness(tasks = tasks); h.controller.start()
+        h.session.emit(LiveEvent.ToolCall("c1", "do_task", buildJsonObject { put("goal", "reloj") }))
+        h.session.emit(LiveEvent.ToolCall("c2", "do_task", buildJsonObject { put("goal", "otra") }))
+        h.session.emit(LiveEvent.ToolCall("c3", "stop_task", JsonObject(emptyMap()))); settle()
+        assertTrue(h.session.results["c2"]!!.text.startsWith("Ya hay una tarea en curso"))
+        assertTrue(tasks.stopped)
+    }
+
+    @Test fun `stopping the session stops the task`() = runTest {
+        val tasks = FakeTasks(); val h = harness(tasks = tasks); h.controller.start()
+        h.session.emit(LiveEvent.ToolCall("c1", "do_task", buildJsonObject { put("goal", "reloj") })); settle()
+        h.controller.stop("Listo."); assertTrue(tasks.stopped)
     }
 }

@@ -90,12 +90,16 @@ class LiveController(
     private val board: OverlayBoard,
     private val onExchange: (user: String, model: String) -> Unit = { _, _ -> },
     private val bargeInLevel: () -> Int = { 1_800 },
+    /** Quien hace las tareas largas (do_task); null = no se ofrecen. */
+    private val tasks: TaskBackend? = null,
 ) {
     private val _ui = MutableStateFlow(LiveUi())
     val ui: StateFlow<LiveUi> = _ui.asStateFlow()
 
     @Volatile private var active = false
     @Volatile private var frames: FrameSource? = null
+    /** Lo que va haciendo la tarea en segundo plano; se muestra cuando no hay otra cosa más urgente. */
+    @Volatile private var taskStatus = ""
     val isActive: Boolean get() = active
 
     /** La puerta de herramientas de esta sesión (también la usa el do_steps del modo en vivo). */
@@ -107,7 +111,7 @@ class LiveController(
     )
 
     /** Si el usuario está usando la PC, espera a que pare; devuelve el motivo si se rindió. */
-    private suspend fun waitForUser(): String? {
+    suspend fun waitForUser(): String? {
         if (activity.isActive()) setState(LiveState.USER_HAS_CONTROL, "Tu turno: estás usando la PC")
         return if (activity.awaitIdle()) null else "No lo hice: el usuario siguió usando la PC más de un minuto."
     }
@@ -182,6 +186,8 @@ class LiveController(
     fun stop(reason: String = "") {
         val wasActive = active
         active = false
+        taskStatus = ""
+        tasks?.stop()
         jobs.forEach { it.cancel() }
         jobs.clear()
         running?.second?.cancel()
@@ -227,7 +233,27 @@ class LiveController(
         ToolResult("ok")
     }
 
-    private fun offeredTools(): List<Tool> = (tools() + endLiveTool()).distinctBy { it.spec.name }
+    private val taskTools: List<Tool> by lazy {
+        tasks?.let { liveTaskTools(it, ::onTaskProgress, ::onTaskDone) }.orEmpty()
+    }
+
+    private fun offeredTools(): List<Tool> = (tools() + endLiveTool() + taskTools).distinctBy { it.spec.name }
+
+    private fun onTaskProgress(text: String) {
+        taskStatus = text
+        if (!active) return
+        _ui.update { if (it.state == LiveState.CONFIRMING) it else it.copy(status = text) }
+    }
+
+    /** La tarea terminó: se le avisa al modelo de voz para que se lo cuente al usuario. */
+    private fun onTaskDone(summary: String) {
+        taskStatus = ""
+        if (!active) return
+        _ui.update { if (it.state == LiveState.CONFIRMING) it else it.copy(status = "") }
+        session?.sendText("(Aviso de la app, no del usuario) La tarea terminó: $summary")
+        // Sin video continuo, el modelo ve cómo quedó la pantalla recién con el próximo cuadro.
+        scheduleFrame()
+    }
 
     // ------------------------------------------------------------------ Micrófono
 
@@ -351,6 +377,12 @@ class LiveController(
             return
         }
         val tool = offeredTools().firstOrNull { it.spec.name == call.name }
+        // Con una tarea en marcha, el mouse y el teclado son suyos: el modelo de voz la corrige o la frena, no compite con ella.
+        if (tool != null && tasks?.running == true && tool.categoryFor(call.arguments) in UI_CATEGORIES) {
+            reply(call, ToolResult(TASK_BUSY_MESSAGE, isError = true))
+            if (queued == 0 && active) setState(LiveState.LISTENING)
+            return
+        }
         setState(LiveState.ACTING, tool?.progressText(call.arguments).orEmpty())
         val job = scope.launch {
             val outcome = gate.run(tool, LlmToolCall(call.id, call.name, call.arguments), onProgress = { text -> setState(LiveState.ACTING, text) })
@@ -444,7 +476,7 @@ class LiveController(
     /** Mientras se espera una confirmación, el estado sigue siendo CONFIRMING pase lo que pase. */
     private fun setState(state: LiveState, status: String = "") {
         if (!active) return
-        _ui.update { it.copy(state = if (confirmer.listening) LiveState.CONFIRMING else state, status = status) }
+        _ui.update { it.copy(state = if (confirmer.listening) LiveState.CONFIRMING else state, status = status.ifBlank { taskStatus }) }
     }
 
     private companion object {

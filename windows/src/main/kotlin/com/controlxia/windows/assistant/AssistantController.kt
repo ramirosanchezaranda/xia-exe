@@ -54,6 +54,7 @@ import com.controlxia.windows.input.UI_CATEGORIES
 import com.controlxia.windows.input.UserActivity
 import com.controlxia.windows.live.AudioPlayer
 import com.controlxia.windows.live.FrameSource
+import com.controlxia.windows.live.JobTaskBackend
 import com.controlxia.windows.live.LiveConfig
 import com.controlxia.windows.live.LiveConfirmer
 import com.controlxia.windows.live.LiveController
@@ -229,13 +230,14 @@ class AssistantController(
 
     /** Varias acciones seguidas en una sola llamada; cada paso pasa por la misma puerta de permisos. */
     private val steps = StepsTool(
-        byName = { name ->
-            toolset.all.firstOrNull { it.spec.name == name }
-                ?.takeIf { hasVision() || it.spec.name !in WindowsToolset.VISION_TOOLS }
-        },
+        byName = ::stepByName,
         gate = { assistant.gate },
         snapshot = { runCatching { toolset.control.read() }.getOrNull() },
     )
+
+    private fun stepByName(name: String): Tool? =
+        toolset.all.firstOrNull { it.spec.name == name }
+            ?.takeIf { hasVision() || it.spec.name !in WindowsToolset.VISION_TOOLS }
 
     val assistant = Assistant(
         llmConfigs = { llm.activeChain() },
@@ -272,7 +274,7 @@ class AssistantController(
         if (settings.current.live.provider == LiveProvider.GEMINI) CoordinateMode.NORMALIZED_1000 else CoordinateMode.PIXELS
 
     /** El mouse del modo en vivo: sin capturas ni zoom (el modelo ya ve la pantalla por el video). */
-    private val liveComputer by lazy {
+    private val liveComputer: ComputerTool by lazy {
         ComputerTool(
             toolset.shooter, toolset.input, toolset.animator,
             mode = ::liveCoordinateMode, live = true,
@@ -280,7 +282,7 @@ class AssistantController(
         )
     }
 
-    private val liveSteps by lazy {
+    private val liveSteps: StepsTool by lazy {
         StepsTool(
             byName = { name -> if (name == ComputerTool.NAME) liveComputer else toolset.all.firstOrNull { it.spec.name == name } },
             gate = { live.gate },
@@ -314,10 +316,49 @@ class AssistantController(
 
     private val liveConfirmer = LiveConfirmer({ stt?.newSession() })
 
+    /** El do_steps de las tareas largas del modo en vivo pasa por la puerta de ese agente, no por la del modo normal. */
+    private val taskSteps: StepsTool by lazy {
+        StepsTool(
+            byName = ::stepByName,
+            gate = { taskAssistant.gate },
+            snapshot = { runCatching { toolset.control.read() }.getOrNull() },
+        )
+    }
+
+    /**
+     * El agente de pantalla del modo normal (con su `computer` completo, que ve capturas) para las tareas largas del
+     * modo en vivo: trabaja en segundo plano y le pregunta al usuario por la misma vía que el modelo de voz.
+     */
+    private val taskAssistant: Assistant by lazy {
+        Assistant(
+            llmConfigs = { llm.activeChain() },
+            tools = { emptyList() },
+            permissions = { settings.current.policy(it) },
+            confirmer = liveConfirmer,
+            systemPrompt = { systemPrompt(settings.current) },
+            toolGroups = { toolGroups(steps = taskSteps) },
+            screenConfigs = { llm.screenChain() },
+            beforeTool = { tool, call ->
+                if (tool.categoryFor(call.arguments) in UI_CATEGORIES) live.waitForUser() else null
+            },
+        )
+    }
+
+    private val liveTasks = JobTaskBackend(
+        scope,
+        run = { goal, onProgress ->
+            // Cada tarea empieza de cero: lo anterior no hace falta y gasta contexto.
+            taskAssistant.memory.clear()
+            val reply = taskAssistant.process(goal, onProgress)
+            reply.spoken.ifBlank { reply.error.orEmpty() }
+        },
+        steerRunning = { taskAssistant.steer(it) },
+    )
+
     /** Minutos usados hoy del modo en vivo (la configuración los muestra). */
     val liveUsage = LiveUsage()
 
-    val live = LiveController(
+    val live: LiveController = LiveController(
         scope = scope,
         sessionFactory = { if (it == LiveProvider.GEMINI) GeminiLiveSession(liveHttp) else OpenAiRealtimeSession(liveHttp) },
         config = ::liveConfig,
@@ -327,7 +368,11 @@ class AssistantController(
         frameSource = {
             if (!settings.current.live.sendScreen) null
             else FrameSource(
-                ScreenFeed(toolset.screenGrab, toolset.screenBounds, ::liveCoordinateMode, toolset.shooter::adopt)::next,
+                // Con una tarea en marcha, las capturas de la tarea mandan: el video no pisa el mapeo de coordenadas.
+                ScreenFeed(
+                    toolset.screenGrab, toolset.screenBounds, ::liveCoordinateMode,
+                    onMapping = { m -> if (!liveTasks.running) toolset.shooter.adopt(m) },
+                )::next,
             )
         },
         activity = activity,
@@ -337,6 +382,7 @@ class AssistantController(
         board = board,
         onExchange = { user, model -> recordLiveExchange(user, model) },
         bargeInLevel = { settings.current.live.bargeInLevel },
+        tasks = liveTasks,
     )
 
     val liveUi: StateFlow<LiveUi> get() = live.ui

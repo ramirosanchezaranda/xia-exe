@@ -63,21 +63,26 @@ class StdioTransport(
         }
         process = p
         writer = p.outputStream.bufferedWriter(Charsets.UTF_8)
+        // Al cerrar, el proceso se destruye con los lectores todavía leyendo: "Stream closed" es lo esperado.
         scope.launch {
-            p.inputStream.bufferedReader(Charsets.UTF_8).useLines { lines ->
-                for (line in lines) {
-                    val text = line.trim()
-                    if (!text.startsWith("{")) continue // algunos servidores imprimen avisos por stdout
-                    val obj = runCatching { HttpJson.json.parseToJsonElement(text) as? JsonObject }.getOrNull() ?: continue
-                    runCatching { onMessage(obj) }
+            runCatching {
+                p.inputStream.bufferedReader(Charsets.UTF_8).useLines { lines ->
+                    for (line in lines) {
+                        val text = line.trim()
+                        if (!text.startsWith("{")) continue // algunos servidores imprimen avisos por stdout
+                        val obj = runCatching { HttpJson.json.parseToJsonElement(text) as? JsonObject }.getOrNull() ?: continue
+                        runCatching { onMessage(obj) }
+                    }
                 }
             }
         }
         scope.launch {
-            p.errorStream.bufferedReader(Charsets.UTF_8).useLines { lines ->
-                for (line in lines) synchronized(stderr) {
-                    stderr.addLast(line.take(300))
-                    while (stderr.size > 20) stderr.removeFirst()
+            runCatching {
+                p.errorStream.bufferedReader(Charsets.UTF_8).useLines { lines ->
+                    for (line in lines) synchronized(stderr) {
+                        stderr.addLast(line.take(300))
+                        while (stderr.size > 20) stderr.removeFirst()
+                    }
                 }
             }
         }

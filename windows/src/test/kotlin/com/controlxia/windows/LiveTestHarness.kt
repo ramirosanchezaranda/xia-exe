@@ -17,6 +17,7 @@ import com.controlxia.windows.live.LiveConfig
 import com.controlxia.windows.live.LiveConfirmer
 import com.controlxia.windows.live.LiveController
 import com.controlxia.windows.live.LiveUsage
+import com.controlxia.windows.live.TaskBackend
 import com.controlxia.windows.overlay.OverlayBoard
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
@@ -36,7 +37,7 @@ class FakeSession(continuous: Boolean) : RealtimeSession {
     var setup: LiveSetup? = null
     val audioSent = mutableListOf<ShortArray>()
     val results = mutableMapOf<String, ToolResult>()
-    val texts = mutableListOf<String>()
+    val textsSent = mutableListOf<String>()
     var framesSent = 0
     var reconnects = 0
     var closed = false
@@ -46,7 +47,7 @@ class FakeSession(continuous: Boolean) : RealtimeSession {
     override suspend fun reconnect() { reconnects++ }
     override fun sendAudio(pcm16k: ShortArray) { audioSent += pcm16k }
     override fun sendFrame(jpeg: ByteArray): Boolean { framesSent++; return true }
-    override fun sendText(text: String) { texts += text }
+    override fun sendText(text: String) { textsSent += text }
     override fun sendToolResult(id: String, name: String, result: ToolResult) { results[id] = result }
     override fun close() { closed = true }
 }
@@ -77,6 +78,7 @@ fun TestScope.harness(
     continuous: Boolean = true,
     frames: FrameSource? = null,
     remainingSeconds: Long = 3_600,
+    tasks: TaskBackend? = null,
 ): Harness {
     val session = FakeSession(continuous)
     val audio = FakeAudio()
@@ -99,6 +101,7 @@ fun TestScope.harness(
         dailyMinutes = { 60 },
         board = OverlayBoard { testScheduler.currentTime },
         onExchange = { u, m -> h.exchanges += u to m },
+        tasks = tasks,
     )
     h = Harness(controller, session, audio, confirmer)
     return h
