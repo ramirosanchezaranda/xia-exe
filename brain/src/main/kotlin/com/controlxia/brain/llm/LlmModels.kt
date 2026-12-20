@@ -83,7 +83,13 @@ class LlmException(
             statusCode == 429 -> "El proveedor de inteligencia artificial me está limitando por exceso de uso. " +
                 "Probá de nuevo en unos segundos, o configurá un proveedor de respaldo."
             statusCode == 401 || statusCode == 403 -> "La clave del proveedor de inteligencia artificial no es válida. Revisala en la configuración."
-            statusCode == 404 -> "El proveedor no encuentra ese modelo. Revisá el nombre en la configuración."
+            statusCode == 404 -> "El proveedor no encuentra ese modelo. Elegí uno de la lista en Configuración, Cerebro."
+            statusCode == 413 -> "El pedido es demasiado largo para el plan de ese proveedor. Probá otro modelo o un respaldo."
+            statusCode == 400 && message.orEmpty().contains("tool_use_failed") ->
+                "El modelo se trabó usando una herramienta. Probá uno más grande en Configuración, Cerebro."
+            statusCode == 400 && Regex("decommission|not found|does not exist|model_not_found", RegexOption.IGNORE_CASE).containsMatchIn(message.orEmpty()) ->
+                "Ese modelo ya no está disponible. Elegí otro de la lista en Configuración, Cerebro."
+            statusCode == 400 -> "El proveedor rechazó el pedido. Revisá el modelo elegido en Configuración, Cerebro."
             statusCode != null && statusCode >= 500 -> "El proveedor de inteligencia artificial está con problemas. Probá en un rato."
             statusCode == null && cause != null -> "No me pude conectar con el proveedor de inteligencia artificial."
             else -> "Tuve un problema con el proveedor de inteligencia artificial."

@@ -110,9 +110,9 @@ fun OverlayWindow(ui: AssistantUi, controller: AssistantController) {
                 Column(
                     Modifier
                         .fillMaxWidth()
-                        .background(Paper, RoundedCornerShape(6.dp))
-                        .border(1.dp, Hairline, RoundedCornerShape(6.dp))
-                        .padding(14.dp),
+                        .background(Paper.copy(alpha = 0.96f), RoundedCornerShape(26.dp))
+                        .border(1.dp, Hairline, RoundedCornerShape(26.dp))
+                        .padding(18.dp),
                 ) {
                     Header(ui, onClose = { typing = false; controller.dismiss() }, onKeyboard = { typing = !typing })
                     Conversation(ui, Modifier.weight(1f, fill = false))
@@ -174,7 +174,7 @@ private fun Bubble(line: ChatLine, agentName: String, live: Boolean = false) {
         Column(
             Modifier
                 .widthIn(max = 320.dp)
-                .background(if (mine) Accent.copy(alpha = 0.08f) else MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(8.dp))
+                .background(if (mine) Raised2 else Raised, RoundedCornerShape(18.dp))
                 .padding(horizontal = 12.dp, vertical = 8.dp),
         ) {
             Text(

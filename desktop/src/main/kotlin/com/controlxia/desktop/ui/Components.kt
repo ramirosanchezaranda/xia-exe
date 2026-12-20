@@ -1,6 +1,16 @@
 package com.controlxia.desktop.ui
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -167,5 +177,68 @@ fun pickFile(title: String, extensions: List<String>): String? {
 
 @Composable
 fun VSpace(h: Int = 8) = Spacer(Modifier.height(h.dp))
+
+/** Tarjeta redondeada con borde finito (como las de los planes «Annual» y «Monthly»). */
+@Composable
+fun Card(modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
+    Column(
+        modifier.fillMaxWidth().padding(top = 12.dp)
+            .background(Raised, CardShape)
+            .border(1.dp, Hairline, CardShape)
+            .padding(16.dp),
+        content = content,
+    )
+}
+
+/** Chip en píldora: blanco con texto negro si está elegido, contorno si no (como «Content», «Hopeful»). */
+@Composable
+fun Chip(text: String, selected: Boolean, onClick: () -> Unit) {
+    val shape = RoundedCornerShape(50)
+    Box(
+        Modifier
+            .clip(shape)
+            .background(if (selected) Ink else Color.Transparent, shape)
+            .border(1.dp, if (selected) Ink else MaterialTheme.colorScheme.outline, shape)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 14.dp, vertical = 7.dp),
+    ) {
+        Text(text, style = MaterialTheme.typography.bodySmall, color = if (selected) Paper else Ink)
+    }
+}
+
+/** Lista de modelos para elegir con un toque; marca el elegido y los que ven imágenes. */
+@Composable
+fun ModelList(models: List<String>, selected: String, vision: (String) -> Boolean, onPick: (String) -> Unit) {
+    if (models.isEmpty()) {
+        Hint("Ningún modelo coincide.")
+        return
+    }
+    Column(
+        Modifier.fillMaxWidth().padding(top = 8.dp).heightIn(max = 260.dp)
+            .border(1.dp, Hairline, RoundedCornerShape(14.dp))
+            .clip(RoundedCornerShape(14.dp))
+            .verticalScroll(rememberScrollState()),
+    ) {
+        models.forEachIndexed { i, m ->
+            val chosen = m == selected
+            Row(
+                Modifier.fillMaxWidth().clickable { onPick(m) }
+                    .background(if (chosen) Raised2 else Color.Transparent)
+                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Box(
+                    Modifier.size(10.dp).clip(RoundedCornerShape(50))
+                        .background(if (chosen) Accent else Color.Transparent)
+                        .border(1.dp, if (chosen) Accent else MaterialTheme.colorScheme.outline, RoundedCornerShape(50)),
+                )
+                Spacer(Modifier.width(10.dp))
+                Text(m, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+                if (vision(m)) Text("VE IMÁGENES", style = MaterialTheme.typography.labelSmall, color = Muted)
+            }
+            if (i < models.lastIndex) HorizontalDivider(color = Hairline, thickness = 1.dp)
+        }
+    }
+}
 
 val RowSpacing = Arrangement.spacedBy(8.dp)

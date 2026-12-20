@@ -79,6 +79,13 @@ fun OnboardingWindow(app: AppContext, onDone: () -> Unit, onClose: () -> Unit) {
 @Composable
 private fun WelcomeStep(app: AppContext) {
     val s by app.settings.state.collectAsState()
+    // La marca grande, fina y espaciada, como la pantalla de inicio de la referencia.
+    Text(
+        s.agentName.ifBlank { "Xia" }.toList().joinToString(" "),
+        style = MaterialTheme.typography.displaySmall,
+        modifier = Modifier.fillMaxWidth().padding(vertical = 28.dp),
+        textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+    )
     Text("Hola. Vamos a dejar listo tu asistente.", style = MaterialTheme.typography.headlineMedium)
     VSpace(12)
     Text(
@@ -112,7 +119,7 @@ private fun BrainStep(app: AppContext) {
         onSelect = { v -> app.settings.update { it.copy(llm = it.llm.copy(active = v)) } },
     )
     ProviderEditor(app, s.llm.active)
-    Hint("¿Sin internet? Elegí Ollama e instalalo desde ollama.com; corre el modelo en tu PC.")
+    Hint("¿Querés empezar gratis? Groq, OpenRouter y Gemini dan clave gratis. ¿Sin internet? Ollama corre el modelo en tu PC.")
 }
 
 @Composable

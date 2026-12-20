@@ -26,6 +26,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.controlxia.brain.llm.LlmDiagnostics
 import com.controlxia.brain.llm.LlmProviderType
+import com.controlxia.brain.llm.ModelCapabilities
 import com.controlxia.brain.tools.ActionCategory
 import com.controlxia.brain.tools.PermissionPolicy
 import com.controlxia.windows.config.AppPaths
@@ -276,36 +277,40 @@ fun ProviderEditor(app: AppContext, type: LlmProviderType) {
     val scope = rememberCoroutineScope()
     var testResult by remember(type) { mutableStateOf<Pair<Boolean, String>?>(null) }
     var testing by remember(type) { mutableStateOf(false) }
-    var ollamaModels by remember(type) { mutableStateOf<List<String>>(emptyList()) }
+    var available by remember(type) { mutableStateOf<List<String>?>(null) }
+    var loadingModels by remember(type) { mutableStateOf(false) }
+    var filter by remember(type) { mutableStateOf("") }
+    var onlyFree by remember(type) { mutableStateOf(type == LlmProviderType.OPENROUTER) }
 
     fun updateProvider(transform: (com.controlxia.windows.config.ProviderSettings) -> com.controlxia.windows.config.ProviderSettings) =
         app.settings.update { it.copy(llm = it.llm.copy(providers = it.llm.providers + (type to transform(it.llm.forType(type))))) }
 
-    Column(Modifier.fillMaxWidth().padding(top = 12.dp)) {
-        Text(type.displayName.uppercase(), style = MaterialTheme.typography.labelSmall, color = Accent)
-        OutlinedTextField(
-            value = p.model,
-            onValueChange = { v -> updateProvider { it.copy(model = v.trim()) } },
-            label = { Text("Modelo") },
-            singleLine = true,
-            modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
-        )
-        val suggestions = (type.suggestedModels + ollamaModels).distinct()
-        if (suggestions.isNotEmpty()) {
-            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                suggestions.take(5).forEach { m ->
-                    TextButton(onClick = { updateProvider { it.copy(model = m) } }) {
-                        Text(m, style = MaterialTheme.typography.labelSmall)
-                    }
-                }
+    fun loadModels() {
+        loadingModels = true
+        scope.launch {
+            runCatching {
+                LlmDiagnostics.listModels(type, app.secrets.get(SecretStore.llmKey(type)), p.baseUrl.ifBlank { type.defaultBaseUrl.orEmpty() })
+            }.onSuccess {
+                available = it
+                testResult = if (it.isEmpty()) false to "El proveedor no devolvió modelos." else null
+            }.onFailure {
+                testResult = false to (if (type == LlmProviderType.OLLAMA) "¿Está corriendo Ollama? " else "No pude traer la lista: ") + (it.message ?: it.toString())
             }
+            loadingModels = false
+        }
+    }
+
+    Card {
+        Text(type.displayName.uppercase(), style = MaterialTheme.typography.labelSmall, color = Accent)
+        type.freeNote?.let { Hint(it, Green) }
+        type.keyUrl?.let { url ->
+            TextButton(onClick = { runCatching { Desktop.getDesktop().browse(URI(url)) } }) { Text("Sacar la clave →") }
         }
         if (type.needsApiKey || type == LlmProviderType.OPENAI_COMPATIBLE) {
-            VSpace()
             SecretField(
                 if (type.needsApiKey) "API key" else "API key (si el servicio la pide)",
                 app.secrets.get(SecretStore.llmKey(type)),
-            ) { app.secrets.set(SecretStore.llmKey(type), it) }
+            ) { app.secrets.set(SecretStore.llmKey(type), it); available = null }
             Hint("Se guarda en el Administrador de credenciales de Windows, no en un archivo.")
         }
         if (type.needsBaseUrl) {
@@ -317,25 +322,24 @@ fun ProviderEditor(app: AppContext, type: LlmProviderType) {
                 modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
             )
         }
-        if (type == LlmProviderType.ANTHROPIC) {
-            VSpace()
-            Dropdown(
-                label = "Esfuerzo de razonamiento",
-                options = listOf("", "low", "medium", "high"),
-                selected = p.effort,
-                display = {
-                    when (it) {
-                        "low" -> "Bajo (más rápido, recomendado para voz)"
-                        "medium" -> "Medio"
-                        "high" -> "Alto (más lento)"
-                        else -> "Predeterminado del modelo"
-                    }
-                },
-                onSelect = { v -> updateProvider { it.copy(effort = v) } },
+        OutlinedTextField(
+            value = p.model,
+            onValueChange = { v -> updateProvider { it.copy(model = v.trim()) } },
+            label = { Text("Modelo") },
+            placeholder = { Text("Escribilo o elegilo de la lista") },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
+        )
+        if (p.model.isNotBlank()) {
+            Hint(
+                if (ModelCapabilities.supportsVision(type, p.model)) "Este modelo ve imágenes: puede manejar la pantalla con capturas."
+                else "Este modelo no ve imágenes: maneja programas por nombre de botón (screen_read).",
             )
-            Hint("Haiku es el más rápido; Opus, el más capaz para manejar la pantalla.")
         }
-        Row(horizontalArrangement = RowSpacing, verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 10.dp)) {
+        Row(horizontalArrangement = RowSpacing, verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 8.dp)) {
+            Button(enabled = !loadingModels, onClick = ::loadModels) {
+                Text(if (loadingModels) "Buscando…" else "Ver modelos disponibles")
+            }
             OutlinedButton(enabled = !testing, onClick = {
                 val config = app.controller.llm.resolve(type)
                 if (config == null) {
@@ -351,16 +355,32 @@ fun ProviderEditor(app: AppContext, type: LlmProviderType) {
                     testing = false
                 }
             }) { Text(if (testing) Texts.TESTING else Texts.TEST_CONNECTION) }
-            if (type == LlmProviderType.OLLAMA) {
-                TextButton(onClick = {
-                    scope.launch {
-                        runCatching { LlmDiagnostics.ollamaModels(p.baseUrl.ifBlank { type.defaultBaseUrl!! }) }
-                            .onSuccess { ollamaModels = it; testResult = true to "Modelos instalados: ${it.joinToString().ifBlank { "ninguno" }}" }
-                            .onFailure { testResult = false to "¿Está corriendo Ollama? ${it.message}" }
-                    }
-                }) { Text("Ver modelos instalados") }
+        }
+        val list = available
+        if (list == null && type.suggestedModels.isNotEmpty()) {
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.padding(top = 8.dp)) {
+                type.suggestedModels.take(4).forEach { m -> Chip(m, selected = m == p.model) { updateProvider { it.copy(model = m) } } }
             }
         }
+        if (list != null && list.isNotEmpty()) {
+            val free = list.filter { it.endsWith(":free") }
+            if (free.isNotEmpty()) {
+                SwitchRow("Solo los gratis", "${free.size} de ${list.size} modelos son gratis.", onlyFree) { onlyFree = it }
+            }
+            if (list.size > 8) {
+                OutlinedTextField(
+                    value = filter, onValueChange = { filter = it },
+                    label = { Text("Buscar modelo") }, singleLine = true,
+                    modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
+                )
+            }
+            val shown = list.filter { (!onlyFree || free.isEmpty() || it.endsWith(":free")) && it.contains(filter.trim(), ignoreCase = true) }
+            ModelList(shown, p.model, vision = { ModelCapabilities.supportsVision(type, it) }) { m ->
+                updateProvider { it.copy(model = m) }
+                testResult = null
+            }
+        }
+        if (p.model.isBlank() && list == null) Hint("Cargá la clave y tocá «Ver modelos disponibles» para elegir uno.", Amber)
         testResult?.let { (ok, msg) -> Hint(msg, if (ok) Green else Warn) }
     }
 }
