@@ -1,5 +1,7 @@
 package com.controlxia.desktop.ui
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -23,12 +25,10 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -37,6 +37,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import java.awt.FileDialog
@@ -50,7 +51,7 @@ fun SectionLabel(text: String, modifier: Modifier = Modifier) {
         text.uppercase(),
         style = MaterialTheme.typography.labelMedium,
         color = Muted,
-        modifier = modifier.padding(top = 20.dp, bottom = 8.dp),
+        modifier = modifier.padding(top = 20.dp, bottom = 8.dp).appear(),
     )
 }
 
@@ -78,7 +79,8 @@ fun <T> Dropdown(
         Box {
             OutlinedButton(onClick = { open = true }, modifier = Modifier.fillMaxWidth().padding(top = 4.dp)) {
                 Text(display(selected), modifier = Modifier.weight(1f))
-                Text("▾")
+                val turn by androidx.compose.animation.core.animateFloatAsState(if (open) 180f else 0f, Motion.settle())
+                Text("▾", modifier = Modifier.graphicsLayer { rotationZ = turn })
             }
             DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
                 options.forEach { option ->
@@ -180,9 +182,11 @@ fun VSpace(h: Int = 8) = Spacer(Modifier.height(h.dp))
 
 /** Tarjeta redondeada con borde finito (como las de los planes «Annual» y «Monthly»). */
 @Composable
-fun Card(modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
+fun Card(modifier: Modifier = Modifier, order: Int = 0, content: @Composable ColumnScope.() -> Unit) {
     Column(
         modifier.fillMaxWidth().padding(top = 12.dp)
+            .appear(order)
+            .animateContentSize(Motion.settle())
             .background(Raised, CardShape)
             .border(1.dp, Hairline, CardShape)
             .padding(16.dp),
@@ -194,15 +198,18 @@ fun Card(modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> U
 @Composable
 fun Chip(text: String, selected: Boolean, onClick: () -> Unit) {
     val shape = RoundedCornerShape(50)
+    val fill by animateColorAsState(if (selected) Ink else Color.Transparent, Motion.settle())
+    val edge by animateColorAsState(if (selected) Ink else MaterialTheme.colorScheme.outline, Motion.settle())
+    val ink by animateColorAsState(if (selected) Paper else Ink, Motion.settle())
     Box(
         Modifier
+            .tappable(pressed = 0.93f, onClick = onClick)
             .clip(shape)
-            .background(if (selected) Ink else Color.Transparent, shape)
-            .border(1.dp, if (selected) Ink else MaterialTheme.colorScheme.outline, shape)
-            .clickable(onClick = onClick)
+            .background(fill, shape)
+            .border(1.dp, edge, shape)
             .padding(horizontal = 14.dp, vertical = 7.dp),
     ) {
-        Text(text, style = MaterialTheme.typography.bodySmall, color = if (selected) Paper else Ink)
+        Text(text, style = MaterialTheme.typography.bodySmall, color = ink)
     }
 }
 
@@ -221,15 +228,17 @@ fun ModelList(models: List<String>, selected: String, vision: (String) -> Boolea
     ) {
         models.forEachIndexed { i, m ->
             val chosen = m == selected
+            val rowFill by animateColorAsState(if (chosen) Raised2 else Color.Transparent, Motion.settle())
+            val dot by animateColorAsState(if (chosen) Accent else Color.Transparent, Motion.settle())
             Row(
-                Modifier.fillMaxWidth().clickable { onPick(m) }
-                    .background(if (chosen) Raised2 else Color.Transparent)
+                Modifier.fillMaxWidth().tappable(pressed = 0.985f) { onPick(m) }
+                    .background(rowFill)
                     .padding(horizontal = 14.dp, vertical = 10.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Box(
                     Modifier.size(10.dp).clip(RoundedCornerShape(50))
-                        .background(if (chosen) Accent else Color.Transparent)
+                        .background(dot)
                         .border(1.dp, if (chosen) Accent else MaterialTheme.colorScheme.outline, RoundedCornerShape(50)),
                 )
                 Spacer(Modifier.width(10.dp))

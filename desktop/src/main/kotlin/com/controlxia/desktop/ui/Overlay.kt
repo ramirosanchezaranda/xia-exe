@@ -1,10 +1,15 @@
 package com.controlxia.desktop.ui
 
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.tween
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.MutableTransitionState
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.slideInVertically
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -15,20 +20,14 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -37,7 +36,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
@@ -107,37 +105,50 @@ fun OverlayWindow(ui: AssistantUi, controller: AssistantController) {
         }
         XiaTheme {
             Box(Modifier.fillMaxSize().padding(end = 16.dp, bottom = 56.dp), contentAlignment = Alignment.BottomEnd) {
-                Column(
-                    Modifier
-                        .fillMaxWidth()
-                        .background(Paper.copy(alpha = 0.96f), RoundedCornerShape(26.dp))
-                        .border(1.dp, Hairline, RoundedCornerShape(26.dp))
-                        .padding(18.dp),
-                ) {
-                    Header(ui, onClose = { typing = false; controller.dismiss() }, onKeyboard = { typing = !typing })
-                    Conversation(ui, Modifier.weight(1f, fill = false))
-                    when {
-                        ui.confirmQuestion != null -> Confirmation(ui.confirmQuestion!!, controller)
-                        wantsTyping -> TypeBox(onSubmit = { typing = false; controller.submitText(it) })
+                val shown = remember { MutableTransitionState(false) }.apply { targetState = true }
+                AnimatedVisibility(visibleState = shown, enter = Motion.popIn + slideInVertically(Motion.enter()) { it / 10 }) {
+                    Column(
+                        Modifier
+                            .fillMaxWidth()
+                            .background(Paper.copy(alpha = 0.96f), RoundedCornerShape(26.dp))
+                            .border(1.dp, Hairline, RoundedCornerShape(26.dp))
+                            .animateContentSize(Motion.settle())
+                            .padding(18.dp),
+                    ) {
+                        Header(ui, onClose = { typing = false; controller.dismiss() }, onKeyboard = { typing = !typing })
+                        Conversation(ui, Modifier.weight(1f, fill = false))
+                        Reveal(ui.confirmQuestion != null) { Confirmation(ui.confirmQuestion.orEmpty(), controller) }
+                        Reveal(ui.confirmQuestion == null && wantsTyping) { TypeBox(onSubmit = { typing = false; controller.submitText(it) }) }
+                        Footer(ui, controller)
                     }
-                    Footer(ui, controller)
                 }
             }
         }
     }
 }
 
+/** Paneles que se despliegan y se pliegan (confirmar, escribir). */
+@Composable
+private fun Reveal(visible: Boolean, content: @Composable () -> Unit) {
+    AnimatedVisibility(
+        visible,
+        enter = expandVertically(Motion.settle()) + fadeIn(Motion.enter()),
+        exit = shrinkVertically(Motion.exit()) + fadeOut(Motion.exit()),
+    ) { content() }
+}
+
 @Composable
 private fun Header(ui: AssistantUi, onClose: () -> Unit, onKeyboard: () -> Unit) {
     Row(verticalAlignment = Alignment.CenterVertically) {
-        PhaseDot(ui.phase)
+        PhaseOrb(ui.phase)
         Spacer(Modifier.width(10.dp))
-        Text(
-            "${ui.agentName} · ${phaseLabel(ui.phase)}".uppercase(),
-            style = MaterialTheme.typography.labelMedium,
-            color = Muted,
-            modifier = Modifier.weight(1f),
-        )
+        AnimatedContent(targetState = ui.phase, transitionSpec = Motion.textChange(), modifier = Modifier.weight(1f)) { phase ->
+            Text(
+                "${ui.agentName} · ${phaseLabel(phase)}".uppercase(),
+                style = MaterialTheme.typography.labelMedium,
+                color = Muted,
+            )
+        }
         TextButton(onClick = onKeyboard) { Text("⌨", color = Muted) }
         TextButton(onClick = onClose) { Text("✕", color = Muted) }
     }
@@ -148,9 +159,10 @@ private fun Header(ui: AssistantUi, onClose: () -> Unit, onKeyboard: () -> Unit)
 private fun Conversation(ui: AssistantUi, modifier: Modifier) {
     val listState = rememberLazyListState()
     val pending = ui.transcript.isNotBlank()
-    val count = ui.conversation.size + if (pending) 1 else 0
+    val thinking = ui.phase == Phase.THINKING && !pending
+    val count = ui.conversation.size + (if (pending) 1 else 0) + (if (thinking) 1 else 0)
     LaunchedEffect(count, ui.transcript) {
-        if (count > 0) listState.scrollToItem(count - 1)
+        if (count > 0) listState.animateScrollToItem(count - 1)
     }
     if (count == 0) {
         val hint = ui.status.ifBlank { ui.wakeStatus }
@@ -162,8 +174,11 @@ private fun Conversation(ui: AssistantUi, modifier: Modifier) {
         modifier = modifier.fillMaxWidth().padding(vertical = 6.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        items(ui.conversation) { line -> Bubble(line, ui.agentName) }
-        if (pending) item { Bubble(ChatLine(Speaker.USER, ui.transcript), ui.agentName, live = true) }
+        itemsIndexed(ui.conversation, key = { i, _ -> i }) { _, line ->
+            Box(Modifier.animateItem().appear(distance = 10)) { Bubble(line, ui.agentName) }
+        }
+        if (pending) item(key = "oyendo") { Box(Modifier.animateItem()) { Bubble(ChatLine(Speaker.USER, ui.transcript), ui.agentName, live = true) } }
+        if (thinking) item(key = "pensando") { Box(Modifier.animateItem().appear(distance = 6)) { TypingBubble() } }
     }
 }
 
@@ -195,11 +210,23 @@ private fun Bubble(line: ChatLine, agentName: String, live: Boolean = false) {
     }
 }
 
+/** La burbuja de "está escribiendo" de iMessage, mientras el agente piensa. */
+@Composable
+private fun TypingBubble() {
+    Row(Modifier.fillMaxWidth()) {
+        Box(Modifier.background(Raised, RoundedCornerShape(18.dp)).padding(horizontal = 14.dp, vertical = 12.dp)) {
+            ThinkingDots()
+        }
+    }
+}
+
 @Composable
 private fun Footer(ui: AssistantUi, controller: AssistantController) {
     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().padding(top = 4.dp)) {
         val status = if (ui.conversation.isEmpty() && ui.transcript.isBlank()) "" else ui.status
-        Text(status, style = MaterialTheme.typography.labelSmall, color = Accent, modifier = Modifier.weight(1f))
+        AnimatedContent(targetState = status, transitionSpec = Motion.textChange(), modifier = Modifier.weight(1f)) { text ->
+            Text(text, style = MaterialTheme.typography.labelSmall, color = Accent)
+        }
         if (ui.phase == Phase.SPEAKING) {
             TextButton(onClick = { controller.stopSpeaking() }) { Text(Texts.STOP) }
         }
@@ -241,9 +268,9 @@ private fun TypeBox(onSubmit: (String) -> Unit) {
     )
 }
 
-/** Punto de estado; late suave mientras escucha o piensa. */
+/** El orbe de estado, el mismo del modo en vivo en chiquito. */
 @Composable
-private fun PhaseDot(phase: Phase) {
+private fun PhaseOrb(phase: Phase) {
     val color = when (phase) {
         Phase.LISTENING -> Accent
         Phase.THINKING -> Amber
@@ -252,13 +279,14 @@ private fun PhaseDot(phase: Phase) {
         Phase.PAUSED -> Muted
         else -> Ink
     }
-    val pulse = rememberInfiniteTransition()
-    val alpha by pulse.animateFloat(
-        initialValue = 1f,
-        targetValue = if (phase == Phase.LISTENING || phase == Phase.THINKING) 0.35f else 1f,
-        animationSpec = infiniteRepeatable(tween(700), RepeatMode.Reverse),
-    )
-    Box(Modifier.size(12.dp).alpha(alpha).background(color, CircleShape))
+    val mood = when (phase) {
+        Phase.LISTENING -> OrbMood.LISTENING
+        Phase.THINKING -> OrbMood.THINKING
+        Phase.SPEAKING -> OrbMood.SPEAKING
+        Phase.CONFIRMING -> OrbMood.WAITING
+        else -> OrbMood.IDLE
+    }
+    VoiceOrb(mood, color, level = if (phase == Phase.LISTENING) 0.12f else 0f, size = 22.dp)
 }
 
 fun phaseLabel(phase: Phase): String = when (phase) {

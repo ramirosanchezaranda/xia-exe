@@ -1,5 +1,14 @@
 package com.controlxia.desktop.ui
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -8,9 +17,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -45,17 +52,25 @@ fun OnboardingWindow(app: AppContext, onDone: () -> Unit, onClose: () -> Unit) {
         XiaTheme {
             Surface(Modifier.fillMaxSize(), color = Paper) {
                 Column(Modifier.fillMaxSize().padding(32.dp)) {
-                    Text(
-                        "PASO ${step + 1} DE ${steps.size} · ${steps[step].uppercase()}",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = Accent,
-                    )
-                    Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(top = 12.dp)) {
-                        when (step) {
-                            0 -> WelcomeStep(app)
-                            1 -> BrainStep(app)
-                            2 -> VoiceStep(app)
-                            else -> WakeStep(app)
+                    StepProgress(step, steps.size)
+                    AnimatedContent(
+                        targetState = step,
+                        transitionSpec = { Motion.stepChange(forward = targetState > initialState) },
+                        modifier = Modifier.weight(1f).fillMaxWidth(),
+                    ) { shown ->
+                        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(top = 12.dp)) {
+                            Text(
+                                "PASO ${shown + 1} DE ${steps.size} · ${steps[shown].uppercase()}",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = Accent,
+                                modifier = Modifier.padding(bottom = 4.dp),
+                            )
+                            when (shown) {
+                                0 -> WelcomeStep(app)
+                                1 -> BrainStep(app)
+                                2 -> VoiceStep(app)
+                                else -> WakeStep(app)
+                            }
                         }
                     }
                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -83,7 +98,7 @@ private fun WelcomeStep(app: AppContext) {
     Text(
         s.agentName.ifBlank { "Xia" }.toList().joinToString(" "),
         style = MaterialTheme.typography.displaySmall,
-        modifier = Modifier.fillMaxWidth().padding(vertical = 28.dp),
+        modifier = Modifier.fillMaxWidth().padding(vertical = 28.dp).appear(distance = 24),
         textAlign = androidx.compose.ui.text.style.TextAlign.Center,
     )
     Text("Hola. Vamos a dejar listo tu asistente.", style = MaterialTheme.typography.headlineMedium)
@@ -142,4 +157,16 @@ private fun WakeStep(app: AppContext) {
     WakeWordEditor(app)
     SectionLabel("Atajo de teclado")
     Text("También podés abrirlo con ${s.hotkey} desde cualquier programa.", style = MaterialTheme.typography.bodyMedium)
+}
+
+/** Una rayita por paso; la del paso actual se estira y se ilumina (como los puntos de páginas de iOS). */
+@Composable
+private fun StepProgress(step: Int, count: Int) {
+    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.padding(bottom = 8.dp)) {
+        repeat(count) { i ->
+            val width by animateDpAsState(if (i == step) 28.dp else 8.dp, Motion.lively())
+            val color by animateColorAsState(if (i <= step) Ink else Hairline, Motion.settle())
+            Box(Modifier.width(width).height(4.dp).background(color, RoundedCornerShape(50)))
+        }
+    }
 }

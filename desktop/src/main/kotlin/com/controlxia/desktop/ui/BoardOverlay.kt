@@ -4,6 +4,7 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
+import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -19,6 +20,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -26,6 +28,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.text.font.FontWeight
@@ -102,7 +105,7 @@ private fun CardsLayer(cards: List<BoardCard>, c: BoardColors) {
             val here = cards.filter { it.corner == corner }
             if (here.isNotEmpty()) {
                 Column(Modifier.align(corner.alignment()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    here.forEach { Card(it, c) }
+                    here.forEach { androidx.compose.runtime.key(it.id) { Card(it, c) } }
                 }
             }
         }
@@ -121,8 +124,10 @@ private fun BoardCorner.alignment() = when (this) {
 private fun Card(card: BoardCard, c: BoardColors) {
     Column(
         Modifier.width(CARD_WIDTH)
-            .background(c.background, RoundedCornerShape(14.dp))
-            .border(1.dp, c.accent.copy(alpha = 0.6f), RoundedCornerShape(14.dp))
+            .appear(distance = 18)
+            .animateContentSize(Motion.settle())
+            .background(c.background, RoundedCornerShape(20.dp))
+            .border(1.dp, c.accent.copy(alpha = 0.6f), RoundedCornerShape(20.dp))
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
@@ -130,8 +135,9 @@ private fun Card(card: BoardCard, c: BoardColors) {
         if (card.body.isNotBlank()) Text(card.body, color = c.text.copy(alpha = 0.85f), fontSize = 14.sp)
         card.bullets.forEachIndexed { i, bullet ->
             val done = (i + 1) in card.checked
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(if (done) "☑" else "☐", color = c.accent, fontSize = 15.sp)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.appear(i + 1, distance = 8)) {
+                val tick by androidx.compose.animation.core.animateFloatAsState(if (done) 1f else 0f, Motion.lively())
+                Text(if (done) "☑" else "☐", color = c.accent, fontSize = 15.sp, modifier = Modifier.graphicsLayer { scaleX = 1f + 0.25f * tick * (1f - tick) * 4f; scaleY = scaleX })
                 Text(
                     bullet,
                     color = if (done) c.text.copy(alpha = 0.55f) else c.text,

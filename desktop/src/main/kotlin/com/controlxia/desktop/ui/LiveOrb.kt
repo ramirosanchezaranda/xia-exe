@@ -1,12 +1,22 @@
 package com.controlxia.desktop.ui
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.MutableTransitionState
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.border
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -51,20 +61,20 @@ import com.controlxia.windows.assistant.AssistantController
 import com.controlxia.windows.live.LiveState
 import com.controlxia.windows.live.LiveUi
 
-private val OrbBackground = Color(0xFF1E1E2E)
+private val OrbBackground = Color(0xFF000000)
 private val OrbText = Color(0xFFFFFFFF)
-private val OrbMuted = Color(0xFFB4B4C4)
+private val OrbMuted = Color(0xFF8E8E93)
 
-private val StateGreen = Color(0xFF3DDC84)
-private val StateViolet = Color(0xFF7C5CFF)
-private val StateBlue = Color(0xFF4FC3F7)
-private val StateOrange = Color(0xFFFFA726)
+private val StateGreen = Color(0xFFD9F84A)
+private val StateViolet = Color(0xFFB79CFF)
+private val StateBlue = Color(0xFF7FD4FF)
+private val StateOrange = Color(0xFFFFB86B)
 private val StateGrey = Color(0xFF9E9E9E)
 private val StateYellow = Color(0xFFFFD54F)
-private val StateRed = Color(0xFFEF5350)
+private val StateRed = Color(0xFFFF6B60)
 
-private val ORB_WIDTH = 380.dp
-private val ORB_HEIGHT = 56.dp
+private val ORB_WIDTH = 400.dp
+private val ORB_HEIGHT = 60.dp
 private val ORB_MARGIN_TOP = 12.dp
 private val PANEL_TYPE = 52.dp
 private val PANEL_CONFIRM = 88.dp
@@ -92,6 +102,16 @@ internal fun orbLabel(ui: LiveUi): String = when (ui.state) {
     LiveState.CONFIRMING -> "Esperando tu respuesta"
     LiveState.ERROR -> ui.status.ifBlank { "Algo falló" }
     LiveState.OFF -> ""
+}
+
+internal fun orbMood(state: LiveState): OrbMood = when (state) {
+    LiveState.LISTENING -> OrbMood.LISTENING
+    LiveState.THINKING, LiveState.CONNECTING -> OrbMood.THINKING
+    LiveState.SPEAKING -> OrbMood.SPEAKING
+    LiveState.ACTING -> OrbMood.ACTING
+    LiveState.USER_HAS_CONTROL, LiveState.CONFIRMING -> OrbMood.WAITING
+    LiveState.ERROR -> OrbMood.ERROR
+    LiveState.OFF -> OrbMood.IDLE
 }
 
 internal fun clock(seconds: Long): String = "%d:%02d".format(seconds / 60, seconds % 60)
@@ -139,22 +159,39 @@ fun LiveOrb(ui: LiveUi, controller: AssistantController) {
             }
         }
         XiaTheme {
-            Box(Modifier.fillMaxSize().padding(top = ORB_MARGIN_TOP)) {
-                Column(
-                    Modifier
-                        .fillMaxWidth()
-                        .background(OrbBackground.copy(alpha = 0.95f), RoundedCornerShape(if (panel > 0.dp) 20.dp else 28.dp)),
-                ) {
-                    OrbRow(
-                        ui,
-                        typing = typing,
-                        onTyping = { typing = !typing },
-                        onMute = { controller.live.setMuted(!ui.muted) },
-                        onStop = { typing = false; controller.stopLive() },
-                    )
-                    when {
-                        confirming -> ConfirmPanel(ui.confirmQuestion.orEmpty(), controller)
-                        typing -> OrbTypeBox(onSubmit = { text -> typing = false; controller.live.sendText(text) }, onCancel = { typing = false })
+            Box(Modifier.fillMaxSize().padding(top = ORB_MARGIN_TOP), contentAlignment = Alignment.TopCenter) {
+                // Entra como la isla de iOS: crece desde un poco más chica, con un resorte suave.
+                val shown = remember { MutableTransitionState(false) }.apply { targetState = true }
+                AnimatedVisibility(visibleState = shown, enter = Motion.popIn) {
+                    val radius by animateDpAsState(if (panel > 0.dp) 24.dp else 30.dp, Motion.settle())
+                    Column(
+                        Modifier
+                            .fillMaxWidth()
+                            .background(OrbBackground.copy(alpha = 0.97f), RoundedCornerShape(radius))
+                            .border(1.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(radius))
+                            .animateContentSize(Motion.settle()),
+                    ) {
+                        OrbRow(
+                            ui,
+                            typing = typing,
+                            onTyping = { typing = !typing },
+                            onMute = { controller.live.setMuted(!ui.muted) },
+                            onStop = { typing = false; controller.stopLive() },
+                        )
+                        AnimatedVisibility(
+                            confirming,
+                            enter = expandVertically(Motion.settle()) + fadeIn(Motion.enter()),
+                            exit = shrinkVertically(Motion.exit()) + fadeOut(Motion.exit()),
+                        ) {
+                            ConfirmPanel(ui.confirmQuestion.orEmpty(), controller)
+                        }
+                        AnimatedVisibility(
+                            typing && !confirming,
+                            enter = expandVertically(Motion.settle()) + fadeIn(Motion.enter()),
+                            exit = shrinkVertically(Motion.exit()) + fadeOut(Motion.exit()),
+                        ) {
+                            OrbTypeBox(onSubmit = { text -> typing = false; controller.live.sendText(text) }, onCancel = { typing = false })
+                        }
                     }
                 }
             }
@@ -165,31 +202,45 @@ fun LiveOrb(ui: LiveUi, controller: AssistantController) {
 @Composable
 private fun OrbRow(ui: LiveUi, typing: Boolean, onTyping: () -> Unit, onMute: () -> Unit, onStop: () -> Unit) {
     Row(
-        Modifier.fillMaxWidth().height(ORB_HEIGHT).padding(start = 18.dp, end = 8.dp),
+        Modifier.fillMaxWidth().height(ORB_HEIGHT).padding(start = 14.dp, end = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        StateDot(ui.state)
+        VoiceOrb(orbMood(ui.state), stateColor(ui.state), level = if (ui.muted) 0f else ui.level, size = 34.dp)
         Spacer(Modifier.width(10.dp))
         Column(Modifier.weight(1f).fillMaxHeight(), verticalArrangement = Arrangement.Center) {
-            Text(
-                orbLabel(ui),
-                color = OrbText,
-                fontSize = 13.sp,
-                fontWeight = FontWeight.Medium,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
+            // El texto cambia con cada palabra: solo se anima cuando cambia el estado.
+            AnimatedContent(targetState = ui.state, transitionSpec = Motion.textChange(), contentAlignment = Alignment.CenterStart) { st ->
+                Text(
+                    orbLabel(ui.copy(state = st)),
+                    color = OrbText,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Medium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
             Row(verticalAlignment = Alignment.CenterVertically) {
                 if (ui.sharingScreen) {
-                    Box(Modifier.size(6.dp).background(StateRed, CircleShape))
-                    Spacer(Modifier.width(4.dp))
-                    Text("Pantalla", color = StateRed, fontSize = 10.sp, fontWeight = FontWeight.Medium)
+                    RecDot()
                     Spacer(Modifier.width(8.dp))
                 }
                 val meta = listOfNotNull(clock(ui.elapsedSeconds), remainingLabel(ui.remainingSeconds)).joinToString(" · ")
                 Text(meta, color = OrbMuted, fontSize = 10.sp, maxLines = 1)
-                Spacer(Modifier.width(8.dp))
-                LevelMeter(if (ui.muted) 0f else ui.level, Modifier.weight(1f))
+                AnimatedContent(
+                    targetState = ui.lastAction to ui.lastActionOk,
+                    transitionSpec = Motion.textChange(),
+                    modifier = Modifier.weight(1f),
+                ) { (action, ok) ->
+                    if (action.isNotBlank()) {
+                        Text(
+                            "  ${if (ok) "✓" else "✕"} $action",
+                            color = if (ok) StateGreen else StateRed,
+                            fontSize = 10.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
             }
         }
         OrbButton("✎", active = typing, onClick = onTyping)
@@ -198,26 +249,14 @@ private fun OrbRow(ui: LiveUi, typing: Boolean, onTyping: () -> Unit, onMute: ()
     }
 }
 
-/** Punto de estado; late suave mientras escucha o piensa. */
+/** "Pantalla" con un punto rojo que late, como el indicador de grabación de iOS. */
 @Composable
-private fun StateDot(state: LiveState) {
+private fun RecDot() {
     val pulse = rememberInfiniteTransition()
-    val alpha by pulse.animateFloat(
-        initialValue = 1f,
-        targetValue = if (state == LiveState.LISTENING || state == LiveState.THINKING || state == LiveState.CONNECTING) 0.35f else 1f,
-        animationSpec = infiniteRepeatable(tween(700), RepeatMode.Reverse),
-    )
-    Box(Modifier.size(14.dp).alpha(alpha).background(stateColor(state), CircleShape))
-}
-
-/** Barrita con el volumen del micrófono (0 a 1). */
-@Composable
-private fun LevelMeter(level: Float, modifier: Modifier) {
-    // El volumen de la voz normal ronda 0,05–0,3: se amplifica para que se vea.
-    val shown = (level * 4f).coerceIn(0f, 1f)
-    Box(modifier.height(4.dp).background(Color.White.copy(alpha = 0.12f), CircleShape)) {
-        Box(Modifier.fillMaxHeight().fillMaxWidth(shown).background(StateGreen, CircleShape))
-    }
+    val alpha by pulse.animateFloat(1f, 0.35f, infiniteRepeatable(tween(900, easing = Motion.Ease), RepeatMode.Reverse))
+    Box(Modifier.size(6.dp).alpha(alpha).background(StateRed, CircleShape))
+    Spacer(Modifier.width(4.dp))
+    Text("Pantalla", color = StateRed, fontSize = 10.sp, fontWeight = FontWeight.Medium)
 }
 
 @Composable
@@ -227,14 +266,16 @@ private fun OrbButton(text: String, active: Boolean, onClick: () -> Unit, danger
         active -> StateGreen
         else -> OrbText
     }
+    val fill by animateColorAsState(if (active) Color.White.copy(alpha = 0.14f) else Color.White.copy(alpha = 0.05f), Motion.settle())
+    val ink by animateColorAsState(color, Motion.settle())
     Box(
-        Modifier.height(32.dp).padding(horizontal = 2.dp)
-            .background(if (active) Color.White.copy(alpha = 0.12f) else Color.Transparent, RoundedCornerShape(16.dp))
-            .clickable(onClick = onClick)
-            .padding(horizontal = 9.dp),
+        Modifier.height(34.dp).padding(horizontal = 2.dp)
+            .tappable(pressed = 0.88f, onClick = onClick)
+            .background(fill, RoundedCornerShape(17.dp))
+            .padding(horizontal = 11.dp),
         contentAlignment = Alignment.Center,
     ) {
-        Text(text, color = color, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+        Text(text, color = ink, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
     }
 }
 
@@ -245,13 +286,13 @@ private fun ConfirmPanel(question: String, controller: AssistantController) {
         Spacer(Modifier.height(8.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
             Box(
-                Modifier.height(30.dp).background(StateGreen, RoundedCornerShape(15.dp))
-                    .clickable { controller.answerLiveConfirmation(true) }.padding(horizontal = 18.dp),
+                Modifier.height(32.dp).tappable(pressed = 0.92f) { controller.answerLiveConfirmation(true) }
+                    .background(Color(0xFFF5F4EF), RoundedCornerShape(16.dp)).padding(horizontal = 20.dp),
                 contentAlignment = Alignment.Center,
             ) { Text("Sí", color = Color(0xFF0B0B0C), fontSize = 13.sp, fontWeight = FontWeight.SemiBold) }
             Box(
-                Modifier.height(30.dp).background(Color.White.copy(alpha = 0.14f), RoundedCornerShape(15.dp))
-                    .clickable { controller.answerLiveConfirmation(false) }.padding(horizontal = 18.dp),
+                Modifier.height(32.dp).tappable(pressed = 0.92f) { controller.answerLiveConfirmation(false) }
+                    .background(Color.White.copy(alpha = 0.14f), RoundedCornerShape(16.dp)).padding(horizontal = 20.dp),
                 contentAlignment = Alignment.Center,
             ) { Text("No", color = OrbText, fontSize = 13.sp, fontWeight = FontWeight.SemiBold) }
             Text("o decí «sí» / «no»", color = OrbMuted, fontSize = 10.sp)

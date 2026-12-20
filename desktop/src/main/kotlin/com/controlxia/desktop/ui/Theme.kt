@@ -93,10 +93,16 @@ private val shapes = Shapes(
 /** Radio de las tarjetas y burbujas. */
 val CardShape = RoundedCornerShape(18.dp)
 
+@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 @Composable
 fun XiaTheme(content: @Composable () -> Unit) {
     MaterialTheme(colorScheme = colors, typography = typography, shapes = shapes) {
         // Fuera de un Surface (la burbuja del asistente, la pizarra) el texto también tiene que salir claro.
-        CompositionLocalProvider(LocalContentColor provides Ink, content = content)
+        // Sin la onda de Material: el toque se siente con el hundido de los botones (Motion.kt), como en iOS.
+        CompositionLocalProvider(
+            LocalContentColor provides Ink,
+            androidx.compose.material3.LocalRippleConfiguration provides null,
+            content = content,
+        )
     }
 }

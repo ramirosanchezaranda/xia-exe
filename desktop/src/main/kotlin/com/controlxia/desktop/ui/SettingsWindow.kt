@@ -1,7 +1,11 @@
 package com.controlxia.desktop.ui
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -66,43 +70,66 @@ fun SettingsWindow(app: AppContext, onClose: () -> Unit) {
                             modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
                         )
                         Spacer(Modifier.height(12.dp))
-                        Section.values().forEach { s ->
-                            val selected = s == section
-                            Box(
-                                Modifier.fillMaxWidth()
-                                    .padding(vertical = 2.dp)
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .background(if (selected) Raised2 else Paper)
-                                    .clickable { section = s }
-                                    .padding(horizontal = 14.dp, vertical = 11.dp),
-                            ) {
-                                Text(
-                                    s.title,
-                                    style = MaterialTheme.typography.titleSmall,
-                                    color = if (selected) Ink else Muted,
-                                )
-                            }
-                        }
+                        SectionList(section) { section = it }
                     }
                     Box(Modifier.width(1.dp).fillMaxHeight().background(Hairline))
-                    Column(
-                        Modifier.weight(1f).fillMaxHeight()
-                            .verticalScroll(rememberScrollState())
-                            .padding(horizontal = 32.dp, vertical = 24.dp),
-                    ) {
-                        Text(section.title, style = MaterialTheme.typography.headlineMedium)
-                        when (section) {
-                            Section.ASSISTANT -> AssistantSection(app)
-                            Section.LLM -> LlmSection(app)
-                            Section.VOICE -> VoiceSection(app)
-                            Section.LIVE -> LiveSection(app)
-                            Section.PROGRAMS -> ProgramsSection(app)
-                            Section.PERMISSIONS -> PermissionsSection(app)
-                            Section.PHONE -> PhoneSection(app)
-                            Section.HISTORY -> HistorySection(app)
-                            Section.PRIVACY -> PrivacySection(app)
+                    // Cada sección tiene su propio scroll: al volver a una, arranca arriba y entra con su animación.
+                    AnimatedContent(
+                        targetState = section,
+                        transitionSpec = Motion.pageChange(),
+                        modifier = Modifier.weight(1f).fillMaxHeight(),
+                    ) { shown ->
+                        Column(
+                            Modifier.fillMaxSize()
+                                .verticalScroll(rememberScrollState())
+                                .padding(horizontal = 32.dp, vertical = 24.dp),
+                        ) {
+                            Text(shown.title, style = MaterialTheme.typography.headlineMedium)
+                            when (shown) {
+                                Section.ASSISTANT -> AssistantSection(app)
+                                Section.LLM -> LlmSection(app)
+                                Section.VOICE -> VoiceSection(app)
+                                Section.LIVE -> LiveSection(app)
+                                Section.PROGRAMS -> ProgramsSection(app)
+                                Section.PERMISSIONS -> PermissionsSection(app)
+                                Section.PHONE -> PhoneSection(app)
+                                Section.HISTORY -> HistorySection(app)
+                                Section.PRIVACY -> PrivacySection(app)
+                            }
+                            Spacer(Modifier.height(40.dp))
                         }
                     }
+                }
+            }
+        }
+    }
+}
+
+private val ITEM_HEIGHT = 42.dp
+private val ITEM_GAP = 4.dp
+
+/** La lista de secciones: una sola pastilla que se desliza hasta la elegida, como el selector de iOS. */
+@Composable
+private fun SectionList(selected: Section, onSelect: (Section) -> Unit) {
+    val index = Section.values().indexOf(selected)
+    val offset by animateDpAsState((ITEM_HEIGHT + ITEM_GAP) * index, Motion.settle())
+    Box(Modifier.fillMaxWidth()) {
+        Box(
+            Modifier.offset(y = offset).fillMaxWidth().height(ITEM_HEIGHT)
+                .background(Raised2, RoundedCornerShape(12.dp)),
+        )
+        Column(verticalArrangement = Arrangement.spacedBy(ITEM_GAP)) {
+            Section.values().forEachIndexed { i, s ->
+                val chosen = s == selected
+                val color by animateColorAsState(if (chosen) Ink else Muted, Motion.settle())
+                Box(
+                    Modifier.fillMaxWidth().height(ITEM_HEIGHT)
+                        .appear(i, distance = 8)
+                        .tappable(pressed = 0.97f) { onSelect(s) }
+                        .padding(horizontal = 14.dp),
+                    contentAlignment = Alignment.CenterStart,
+                ) {
+                    Text(s.title, style = MaterialTheme.typography.titleSmall, color = color)
                 }
             }
         }
