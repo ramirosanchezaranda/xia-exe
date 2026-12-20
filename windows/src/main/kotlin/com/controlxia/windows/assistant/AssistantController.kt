@@ -417,7 +417,8 @@ class AssistantController(
 
     /** Todas las herramientas a la vez (el modelo en vivo ve la pantalla): las de Windows, MCP y pizarra. */
     private fun liveTools(): List<Tool> =
-        toolGroups(vision = true, steps = liveSteps).flatMap { it.tools }.map {
+        // El encadenado usa el cerebro de siempre: si ese modelo no ve imágenes, no se le ofrece el mouse por coordenadas.
+        toolGroups(vision = settings.current.live.provider != LiveProvider.CASCADE || hasVision(), steps = liveSteps).flatMap { it.tools }.map {
             when (it.spec.name) {
                 ComputerTool.NAME -> liveComputer
                 StepsTool.NAME -> liveSteps
@@ -543,6 +544,8 @@ class AssistantController(
             } else null
         },
         isStop = { isStopPhrase(it, settings.current.agentName) },
+        toolGroups = { toolGroups(vision = hasVision(), steps = liveSteps) },
+        onError = { Log.i("En vivo (encadenado): $it") },
     )
 
     /** Prende o apaga el modo en vivo (atajo, voz o ícono de la bandeja). */

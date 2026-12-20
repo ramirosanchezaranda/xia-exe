@@ -99,7 +99,7 @@ class GeminiLiveSession(
                 put("parts", buildJsonArray { add(buildJsonObject { put("text", s.instructions) }) })
             })
             put("tools", buildJsonArray {
-                if (s.tools.isNotEmpty()) add(buildJsonObject { put("functionDeclarations", geminiFunctionDeclarations(s.tools)) })
+                if (s.tools.isNotEmpty()) add(buildJsonObject { put("functionDeclarations", geminiFunctionDeclarations(s.tools, blockingFor(s.model))) })
                 if (s.googleSearch) add(buildJsonObject { put("googleSearch", buildJsonObject { }) })
             })
             put("inputAudioTranscription", buildJsonObject { })
@@ -157,5 +157,12 @@ class GeminiLiveSession(
 
     companion object {
         const val MAX_FRAME_BYTES = 700_000
+
+        /**
+         * Los modelos en vivo nuevos (gemini-live-1, gemini-4-live, gemini-3.8-live) corren las funciones sin esperar
+         * el resultado y siguen hablando: el agente decía "listo" sin haber hecho nada. Con BLOCKING esperan, que es
+         * como funciona la app (una acción, su resultado, la siguiente). El 3.1 viejo ya espera y no conoce el campo.
+         */
+        fun blockingFor(model: String): String? = if ("3.1-flash-live" in model) null else "BLOCKING"
     }
 }

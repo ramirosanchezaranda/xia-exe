@@ -124,7 +124,7 @@ data class LivePreferences(
     /** Un clic por coordenadas tiene que caer cerca de un botón o campo conocido (evita tocar cualquier cosa). */
     val strictTargets: Boolean = true,
 ) {
-    fun modelOrDefault() = model.ifBlank { provider.models.first() }
+    fun modelOrDefault() = model.takeUnless { it.isBlank() || it in LiveProvider.RETIRED } ?: provider.models.first()
     fun voiceOrDefault() = voice.ifBlank { provider.voices.first() }
 }
 

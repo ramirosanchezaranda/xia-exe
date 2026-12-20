@@ -19,9 +19,15 @@ enum class LiveProvider(
     val models: List<String>,
     val voices: List<String>,
 ) {
-    GEMINI("Gemini Live (Google)", LlmProviderType.GEMINI, listOf("gemini-3.1-flash-live-preview"), listOf("Kore", "Puck", "Aoede", "Charon")),
+    GEMINI("Gemini Live (Google)", LlmProviderType.GEMINI, listOf("gemini-live-1", "gemini-4-live"), listOf("Kore", "Puck", "Aoede", "Charon")),
     OPENAI("OpenAI Realtime", LlmProviderType.OPENAI, listOf("gpt-realtime-2.1", "gpt-realtime-2.1-mini"), listOf("marin", "cedar")),
     CASCADE("Groq o modelo local (encadenado)", null, listOf(""), listOf("")),
+    ;
+
+    companion object {
+        /** Modelos que ya no conviene usar: se cambian solos por el de por defecto. */
+        val RETIRED = setOf("gemini-3.1-flash-live-preview", "gemini-2.5-flash-live-preview")
+    }
 }
 
 /** Lo que pasa en una sesión en vivo, ya traducido a un vocabulario común a todos los servicios. */

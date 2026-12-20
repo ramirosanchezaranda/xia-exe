@@ -151,11 +151,12 @@ class GeminiProvider(
 }
 
 /** Las herramientas como `functionDeclarations` de Gemini (también las usa el modo en vivo). */
-internal fun geminiFunctionDeclarations(tools: List<ToolSpec>): JsonArray = buildJsonArray {
+internal fun geminiFunctionDeclarations(tools: List<ToolSpec>, behavior: String? = null): JsonArray = buildJsonArray {
     tools.forEach { tool ->
         add(buildJsonObject {
             put("name", tool.name)
             put("description", tool.description)
+            behavior?.let { put("behavior", it) }
             // Gemini rechaza "properties" vacío.
             if ((tool.parameters["properties"] as? JsonObject)?.isNotEmpty() == true) put("parameters", tool.parameters)
         })

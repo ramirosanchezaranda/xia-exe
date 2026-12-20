@@ -155,4 +155,39 @@ class CascadeLiveTest {
         assertEquals("Falta Whisper", assertFailsWith<LiveException> { noWhisper.connect(setup) }.message)
         assertNull(CascadeLiveSession({ listOf(groq) }, { "" }, { null }).let { it.connect(setup); null })
     }
+
+    private class RecordingLlm(private val replies: List<LlmResponse>) : LlmProvider {
+        val tools = mutableListOf<List<String>>()
+        override suspend fun complete(messages: List<ChatMessage>, tools: List<ToolSpec>): LlmResponse {
+            this.tools += tools.map { it.name }
+            return replies[this.tools.size - 1]
+        }
+    }
+
+    private fun fakeTool(name: String) = com.controlxia.brain.tools.tool(name, name, com.controlxia.brain.tools.ActionCategory.INFO) { ToolResult("ok") }
+
+    @Test
+    fun `only the groups the request needs are sent, and load_tools adds more without bothering the controller`() = runBlocking {
+        val groups = listOf(
+            com.controlxia.brain.tools.ToolGroup("basico", "lo básico", emptyList(), listOf(fakeTool("open_app")), alwaysOn = true),
+            com.controlxia.brain.tools.ToolGroup("pantalla", "tocar botones", listOf("boton"), listOf(fakeTool("screen_tap"))),
+            com.controlxia.brain.tools.ToolGroup("pizarra", "tarjetas", listOf("tarjeta"), listOf(fakeTool("overlay_card"))),
+        )
+        val all = listOf("open_app", "screen_tap", "overlay_card", "end_live").map { ToolSpec(it, it, JsonObject(emptyMap())) }
+        val load = ToolCall("9", "load_tools", JsonObject(mapOf("group" to JsonPrimitive("pizarra"))))
+        val llm = RecordingLlm(listOf(
+            LlmResponse("", listOf(load), ChatMessage(ChatRole.ASSISTANT, "", toolCalls = listOf(load))),
+            text("Listo."),
+        ))
+        val session = CascadeLiveSession({ listOf(groq) }, { "" }, { ByteArray(2) }, providerFactory = { llm }, toolGroups = { groups })
+        session.connect(setup.copy(tools = all))
+        val events = async(Dispatchers.Default) { session.events.takeWhile { it != LiveEvent.TurnComplete }.toList() }
+        session.sendText("tocá el botón aceptar")
+        val got = withTimeout(5_000) { events.await() }
+        session.close()
+
+        assertEquals(listOf("open_app", "screen_tap", "end_live", "load_tools"), llm.tools[0])
+        assertTrue("overlay_card" in llm.tools[1] && "load_tools" !in llm.tools[1])
+        assertTrue(got.none { it is LiveEvent.ToolCall })
+    }
 }

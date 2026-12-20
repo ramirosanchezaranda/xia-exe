@@ -15,7 +15,7 @@ class LiveSettingsTest {
         val f = dir.resolve("settings.json").apply { writeText("""{"agentName":"Lola"}""") }
         val s = SettingsRepository(f).current
         assertEquals("Lola", s.agentName); assertEquals(LiveProvider.GEMINI, s.live.provider)
-        assertEquals("gemini-3.1-flash-live-preview", s.live.modelOrDefault()); assertEquals("Ctrl+Alt+Space", s.live.hotkey)
+        assertEquals("gemini-live-1", s.live.modelOrDefault()); assertEquals("Ctrl+Alt+Space", s.live.hotkey)
         assertEquals("Kore", s.live.voiceOrDefault()); assertEquals("", s.customInstructions)
     }
 

@@ -10,7 +10,9 @@ import com.controlxia.brain.llm.LlmProviderFactory
 import com.controlxia.brain.llm.LlmResponse
 import com.controlxia.brain.llm.ModelCapabilities
 import com.controlxia.brain.llm.ToolSpec
+import com.controlxia.brain.tools.ToolGroup
 import com.controlxia.brain.tools.ToolResult
+import com.controlxia.brain.tools.ToolRouter
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -44,7 +46,15 @@ class CascadeLiveSession(
     /** true si la frase es un "pará" / "basta": corta lo que se esté haciendo. */
     private val isStop: (String) -> Boolean = { false },
     private val providerFactory: (LlmConfig) -> LlmProvider = LlmProviderFactory::create,
+    /**
+     * Las herramientas agrupadas, como en el asistente normal: en cada pedido van solo los grupos que corresponden
+     * (y los usados hace poco) más `load_tools`. Mandarlas todas pasa el límite de Groq gratis (8.000 tokens por
+     * minuto) y el modelo no llega a hacer nada. Vacío = todas las de la sesión.
+     */
+    private val toolGroups: () -> List<ToolGroup> = { emptyList() },
     private val segmenter: SpeechSegmenter = SpeechSegmenter(),
+    /** Para el registro: errores del proveedor o de la transcripción. */
+    private val onError: (String) -> Unit = {},
     private val maxSteps: Int = 25,
     private val toolTimeoutMs: Long = 10 * 60_000L,
     /** Cuánto se espera una captura nueva después de una acción (la manda el controlador). */
@@ -72,6 +82,7 @@ class CascadeLiveSession(
     @Volatile private var frameVersion = 0
     private var sentFrameVersion = 0
     @Volatile private var closed = false
+    private val recentGroups = ArrayDeque<Set<String>>()
     private var callSeq = 0
 
     override suspend fun connect(setup: LiveSetup) {
@@ -135,6 +146,7 @@ class CascadeLiveSession(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
+            onError("transcripción: ${e.message}")
             channel.trySend(LiveEvent.ModelTranscript("No pude transcribir lo que dijiste: ${e.message}", true))
             return
         }
@@ -175,14 +187,20 @@ class CascadeLiveSession(
 
     private suspend fun turnBody() {
         val s = setup ?: return
-        run {
+        val groups = toolGroups()
+        val active = mutableSetOf<String>()
+        try {
             var steps = 0
             while (steps++ < maxSteps) {
-                takePending().forEach { addMessage(ChatMessage(ChatRole.USER, it)) }
+                val said = takePending()
+                said.forEach { addMessage(ChatMessage(ChatRole.USER, it)) }
+                said.forEach { active += ToolRouter.matching(it, groups) }
                 attachFrameIfNew()
+                val offered = offeredTools(s.tools, groups, active)
                 val response = try {
-                    complete(snapshot(), s.tools)
+                    complete(snapshot(), offered.specs)
                 } catch (e: LlmException) {
+                    onError("cerebro: ${e.statusCode ?: "red"} ${e.message.orEmpty().take(300)}")
                     say(e.spokenMessage)
                     return
                 }
@@ -195,7 +213,8 @@ class CascadeLiveSession(
                 val framesBefore = frameVersion
                 for (call in response.toolCalls) {
                     val id = call.id.ifBlank { "call_${callSeq + 1}" }
-                    val result = runTool(id, call.name, call.arguments)
+                    // load_tools lo resuelve la sesión: suma el grupo para el próximo paso.
+                    val result = offered.local[call.name]?.run(call.arguments) ?: runTool(id, call.name, call.arguments)
                     addMessage(
                         ChatMessage(
                             ChatRole.TOOL, result.text, images = listOfNotNull(result.image.takeIf { canSee() }),
@@ -207,7 +226,29 @@ class CascadeLiveSession(
                 if (canSee() && lastFrame != null) waitForFrame(framesBefore)
             }
             say("Me quedé sin pasos para esto. Decime cómo sigo.")
+        } finally {
+            synchronized(recentGroups) {
+                recentGroups.addLast(active.toSet())
+                while (recentGroups.size > RECENT_TURNS) recentGroups.removeFirst()
+            }
         }
+    }
+
+    private class Offered(val specs: List<ToolSpec>, val local: Map<String, com.controlxia.brain.tools.Tool>)
+
+    /** Lo básico, los grupos activos y los de los últimos turnos, lo que no está en ningún grupo y `load_tools`. */
+    private fun offeredTools(all: List<ToolSpec>, groups: List<ToolGroup>, active: MutableSet<String>): Offered {
+        if (groups.isEmpty()) return Offered(all, emptyMap())
+        active += groups.filter { it.alwaysOn }.map { it.id }
+        synchronized(recentGroups) { recentGroups.forEach { active += it } }
+        val grouped = groups.flatMap { g -> g.tools.map { it.spec.name } }.toSet()
+        val wanted = groups.filter { it.id in active }.flatMap { g -> g.tools.map { it.spec.name } }.toSet()
+        // Las de la sesión mandan (ej. el computer del modo en vivo reemplaza al normal con el mismo nombre).
+        val specs = all.filter { it.name in wanted || it.name !in grouped }.toMutableList()
+        val inactive = groups.filter { it.id !in active && it.tools.any { t -> t.spec.name in all.map { a -> a.name } } }
+        if (inactive.isEmpty()) return Offered(specs, emptyMap())
+        val load = ToolRouter.loadTool(inactive) { id -> groups.firstOrNull { it.id == id }?.also { active += it.id } }
+        return Offered(specs + load.spec, mapOf(load.spec.name to load))
     }
 
     private suspend fun runTool(id: String, name: String, arguments: kotlinx.serialization.json.JsonObject): ToolResult {
@@ -301,6 +342,7 @@ class CascadeLiveSession(
 
     companion object {
         private const val MAX_HISTORY = 40
+        private const val RECENT_TURNS = 2
         /** Menos de un cuarto de segundo es un golpe o un ruido, no una frase. */
         private const val MIN_UTTERANCE_SAMPLES = 4_000
 

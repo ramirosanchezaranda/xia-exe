@@ -44,6 +44,9 @@ data class LiveUi(
     /** Volumen del micrófono, de 0 a 1. */
     val level: Float = 0f,
     val confirmQuestion: String? = null,
+    /** La última acción y cómo salió (se muestra en el indicador: si algo no se hizo, se ve por qué). */
+    val lastAction: String = "",
+    val lastActionOk: Boolean = true,
 )
 
 /** El audio de la PC: micrófono y parlantes. */
@@ -354,8 +357,10 @@ class LiveController(
             }
             is LiveEvent.Usage -> Unit
             is LiveEvent.GoingAway -> reconnectOrStop()
-            is LiveEvent.Failed ->
+            is LiveEvent.Failed -> {
+                Log.i("En vivo: falló la sesión — ${event.message}")
                 if (event.retryable && failures++ == 0) reconnectOrStop() else stop(if (event.retryable) CUT_MESSAGE else event.message)
+            }
             LiveEvent.Closed -> stop("Se cerró la conexión del modo en vivo.")
         }
     }
@@ -408,6 +413,7 @@ class LiveController(
         setState(LiveState.ACTING, tool?.progressText(call.arguments).orEmpty())
         val job = scope.launch {
             val outcome = gate.run(tool, LlmToolCall(call.id, call.name, call.arguments), onProgress = { text -> setState(LiveState.ACTING, text) })
+            noteAction(call.name, tool?.progressText(call.arguments).orEmpty(), outcome.result)
             reply(call, withNotes(call.name, outcome.result))
         }
         running = call.id to job
@@ -417,6 +423,15 @@ class LiveController(
         // Sin video continuo, el modelo ve cómo quedó la pantalla recién después de cada acción sobre ella.
         if (active && tool != null && tool.categoryFor(call.arguments) in UI_CATEGORIES) scheduleFrame()
         if (queued == 0 && active) setState(LiveState.LISTENING)
+    }
+
+    /** Deja anotado (en pantalla y en el registro) qué se hizo y, si falló, por qué. */
+    private fun noteAction(name: String, label: String, result: ToolResult) {
+        val text = result.text.lineSequence().firstOrNull { it.isNotBlank() }.orEmpty().trim().take(140)
+        Log.i("En vivo: $name ${if (result.isError) "FALLÓ" else "ok"} — $text")
+        if (name == "end_live") return
+        val shown = if (result.isError) text.ifBlank { "No se pudo." } else label.ifBlank { text }.ifBlank { name }
+        _ui.update { it.copy(lastAction = shown, lastActionOk = !result.isError) }
     }
 
     /** Si el programa en primer plano cambió y el agente tiene notas de él, se las suma al resultado. */
