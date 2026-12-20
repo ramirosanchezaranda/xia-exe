@@ -55,6 +55,8 @@ class Microphone(private val frameLength: Int = FRAME_LENGTH) {
         thread = null
     }
 
+    private var errors = 0
+
     private fun loop(l: TargetDataLine) {
         val bytes = ByteArray(frameLength * 2)
         while (running) {
@@ -68,7 +70,10 @@ class Microphone(private val frameLength: Int = FRAME_LENGTH) {
             val frame = ShortArray(frameLength) { i ->
                 ((bytes[2 * i].toInt() and 0xFF) or (bytes[2 * i + 1].toInt() shl 8)).toShort()
             }
-            runCatching { sink?.onFrame(frame) }
+            runCatching { sink?.onFrame(frame) }.onFailure {
+                // Antes se tragaba en silencio: si el consumidor falla en cada cuadro, nadie se enteraba.
+                if (++errors == 1 || errors % 500 == 0) com.controlxia.windows.assistant.Log.e("Micrófono: el consumidor falló ($errors veces)", it)
+            }
         }
     }
 

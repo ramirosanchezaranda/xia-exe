@@ -18,10 +18,18 @@ class AudioPlayer(private val sampleRate: Int = 24_000) : AutoCloseable {
     @Volatile private var generation = 0
     @Volatile private var writing = false
     @Volatile private var lastWriteAt = 0L
+    @Volatile private var lastActivityAt = 0L
 
-    /** Hay voz en cola o sonando (el parlante sigue un rato después de la última escritura). */
+    /**
+     * Hay voz en cola o sonando (el parlante sigue un rato después de la última escritura). Si la salida de audio se
+     * traba y no escribe nada en [STALL_MS], no cuenta: si no, el filtro de eco silenciaba el micrófono para siempre.
+     */
     val isPlaying: Boolean
-        get() = queue.isNotEmpty() || writing || System.currentTimeMillis() - lastWriteAt < TAIL_MS
+        get() {
+            val now = System.currentTimeMillis()
+            if (now - lastWriteAt < TAIL_MS) return true
+            return (queue.isNotEmpty() || writing) && now - maxOf(lastWriteAt, lastActivityAt) < STALL_MS
+        }
 
     fun start() {
         if (line != null) return
@@ -41,7 +49,9 @@ class AudioPlayer(private val sampleRate: Int = 24_000) : AutoCloseable {
     }
 
     fun play(pcm: ByteArray) {
-        if (pcm.isNotEmpty()) queue.put(pcm)
+        if (pcm.isEmpty()) return
+        lastActivityAt = System.currentTimeMillis()
+        queue.put(pcm)
     }
 
     /** Vacía la cola y lo que ya estaba en la salida. */
@@ -69,6 +79,13 @@ class AudioPlayer(private val sampleRate: Int = 24_000) : AutoCloseable {
             }
         } catch (_: InterruptedException) {
             // cerrando
+        } catch (e: Exception) {
+            // La salida de audio falló: se suelta todo para que no parezca que sigue hablando, y se reabre en el próximo play.
+            com.controlxia.windows.assistant.Log.e("Salida de audio: se cortó", e)
+            writing = false
+            queue.clear()
+            runCatching { out.close() }
+            if (line === out) line = null
         }
     }
 
@@ -84,6 +101,7 @@ class AudioPlayer(private val sampleRate: Int = 24_000) : AutoCloseable {
 
     private companion object {
         const val TAIL_MS = 300L
+        const val STALL_MS = 2_000L
         const val POLL_MS = 100L
         const val BUFFER_MS = 250
         const val PIECE_BYTES = 2_400

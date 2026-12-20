@@ -152,6 +152,8 @@ class LiveController(
     @Volatile private var lastMicAt = 0L
     @Volatile private var peakLevel = 0.0
     @Volatile private var heardAnything = false
+    /** Cuadros que se mandaron en silencio (mudo, confirmación o eco mientras habla el agente). */
+    @Volatile private var silencedFrames = 0
     private val eventCounts = java.util.concurrent.ConcurrentHashMap<String, Int>()
 
     /** null = arrancó; si no, el mensaje para mostrar o decir. */
@@ -175,7 +177,7 @@ class LiveController(
         gate.reset()
         cancelledIds.clear()
         userBuf.clear(); modelBuf.clear(); newTurn = true; failures = 0; pendingSeconds = 0
-        lastMicAt = clock(); reclaims = 0; peakLevel = 0.0; heardAnything = false; eventCounts.clear(); micFrames = 0
+        lastMicAt = clock(); reclaims = 0; peakLevel = 0.0; heardAnything = false; eventCounts.clear(); micFrames = 0; silencedFrames = 0
         _ui.value = LiveUi(state = LiveState.CONNECTING, status = "Conectando…", sharingScreen = frames != null)
         val s = sessionFactory(cfg.provider)
         val connectAt = System.currentTimeMillis()
@@ -317,6 +319,7 @@ class LiveController(
                 echo.filter(frame, audio.isPlaying)
             }
         }
+        if (out !== frame) silencedFrames++
         s.sendAudio(out)
     }
 
@@ -571,7 +574,8 @@ class LiveController(
             val events = eventCounts.entries.sortedBy { it.key }.joinToString { "${it.key} ${it.value}" }.ifBlank { "ninguno" }
             Log.i(
                 "En vivo: ${elapsed} s · ${_ui.value.state} · micrófono ${micFrames} cuadros, último hace ${silentFor} ms, " +
-                    "volumen máx ${peakLevel.toInt()} · eventos: $events",
+                    "volumen máx ${peakLevel.toInt()}, en silencio ${silencedFrames} (sonando ${audio.isPlaying}, " +
+                    "confirmando ${confirmer.listening}, mudo ${_ui.value.muted}) · eventos: $events",
             )
             peakLevel = 0.0
         }

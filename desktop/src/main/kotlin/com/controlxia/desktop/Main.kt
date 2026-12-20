@@ -19,6 +19,7 @@ import com.controlxia.desktop.ui.OnboardingWindow
 import com.controlxia.desktop.ui.NumbersOverlay
 import com.controlxia.desktop.ui.OverlayWindow
 import com.controlxia.desktop.ui.SettingsWindow
+import com.controlxia.desktop.ui.SplashWindow
 import com.controlxia.desktop.ui.Texts
 import com.controlxia.desktop.ui.TrayIcons
 import com.controlxia.desktop.ui.phaseLabel
@@ -63,6 +64,8 @@ fun main(args: Array<String>) {
         val liveOn = live.state != LiveState.OFF
         val s by settings.state.collectAsState()
         var settingsOpen by remember { mutableStateOf(!startInTray || !s.onboardingDone) }
+        // La presentación al abrir (no al arrancar con Windows, que entra directo a la bandeja).
+        var splash by remember { mutableStateOf(!startInTray) }
         val trayState = rememberTrayState()
         // La ventana de la pizarra queda abierta mientras el agente trabaja y unos segundos después de la última marca,
         // para que los destellos de cada clic no tengan que crear una ventana nueva cada vez.
@@ -109,7 +112,9 @@ fun main(args: Array<String>) {
         if (ui.numbers.isNotEmpty()) NumbersOverlay(ui.numbers)
         if (boardWindow) BoardOverlay(board, s.overlay)
 
-        if (settingsOpen) {
+        if (splash) SplashWindow(s.agentName, onDone = { splash = false })
+
+        if (settingsOpen && !splash) {
             if (!s.onboardingDone) {
                 OnboardingWindow(app, onDone = { settingsOpen = false }, onClose = { settingsOpen = false })
             } else {

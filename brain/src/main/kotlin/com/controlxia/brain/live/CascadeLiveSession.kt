@@ -106,6 +106,7 @@ class CascadeLiveSession(
             SpeechSegmenter.Event.Started -> {
                 // El usuario habla encima: se corta la voz del agente (y el controlador manda una captura nueva).
                 if (speech?.isActive == true) speech?.cancel()
+                log("voz detectada")
                 channel.trySend(LiveEvent.Interrupted)
                 if (turn?.isActive != true) channel.trySend(LiveEvent.Working("Te escucho…", listening = true))
             }
@@ -324,8 +325,18 @@ class CascadeLiveSession(
         speech?.join()
         val job = scope.launch {
             for (sentence in sentences(clean)) {
-                val pcm = try { synthesize(sentence) } catch (e: CancellationException) { throw e } catch (_: Exception) { null }
+                // Con tope: si la voz de Windows se cuelga, el turno no puede quedar esperando para siempre.
+                val pcm = try {
+                    withTimeoutOrNull(SYNTH_TIMEOUT_MS + sentence.length * 60L) { synthesize(sentence) }
+                        .also { if (it == null) log("la voz no respondió a tiempo: «${sentence.take(60)}»") }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    log("la voz falló: ${e.message}")
+                    null
+                }
                 if (pcm != null && pcm.isNotEmpty()) channel.trySend(LiveEvent.AudioOut(pcm))
+                else if (pcm != null) log("la voz devolvió audio vacío")
             }
         }
         speech = job
@@ -379,6 +390,7 @@ class CascadeLiveSession(
         /** Menos de un cuarto de segundo es un golpe o un ruido, no una frase. */
         private const val MIN_UTTERANCE_SAMPLES = 4_000
         private const val SLOW_NOTICE_MS = 6_000L
+        private const val SYNTH_TIMEOUT_MS = 12_000L
 
         const val CASCADE_NOTE =
             "Lo que dice el usuario te llega ya transcripto, y lo que respondas se lee en voz alta: contestá en una o " +
