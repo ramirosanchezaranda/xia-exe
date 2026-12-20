@@ -1,0 +1,334 @@
+package com.controlxia.brain.live
+
+import com.controlxia.brain.llm.ChatMessage
+import com.controlxia.brain.llm.ChatRole
+import com.controlxia.brain.llm.ImageData
+import com.controlxia.brain.llm.LlmConfig
+import com.controlxia.brain.llm.LlmException
+import com.controlxia.brain.llm.LlmProvider
+import com.controlxia.brain.llm.LlmProviderFactory
+import com.controlxia.brain.llm.LlmResponse
+import com.controlxia.brain.llm.ModelCapabilities
+import com.controlxia.brain.llm.ToolSpec
+import com.controlxia.brain.tools.ToolResult
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.receiveAsFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
+import java.util.Base64
+import java.util.concurrent.ConcurrentHashMap
+
+/**
+ * Modo en vivo "encadenado", para cerebros sin voz en tiempo real (Groq, Ollama y cualquier otro): el micrófono
+ * queda abierto, [SpeechSegmenter] corta las frases, [transcribe] las pasa a texto, el LLM elegido piensa y pide
+ * herramientas (que corre el [LiveController] de siempre, con sus permisos y confirmaciones) y [synthesize] convierte
+ * la respuesta en audio. Tarda más que Gemini Live u OpenAI Realtime, pero funciona con cualquier modelo.
+ */
+class CascadeLiveSession(
+    /** El cerebro principal y sus respaldos. */
+    private val configs: () -> List<LlmConfig>,
+    /** Audio de 16 kHz a texto; vacío si no se entendió nada. */
+    private val transcribe: suspend (ShortArray) -> String,
+    /** Texto a PCM de 16 bits a 24 kHz; null si no se pudo. */
+    private val synthesize: suspend (String) -> ByteArray?,
+    /** null si se puede arrancar; si no, por qué no (ej. falta la transcripción). */
+    private val readiness: () -> String? = { null },
+    /** true si la frase es un "pará" / "basta": corta lo que se esté haciendo. */
+    private val isStop: (String) -> Boolean = { false },
+    private val providerFactory: (LlmConfig) -> LlmProvider = LlmProviderFactory::create,
+    private val segmenter: SpeechSegmenter = SpeechSegmenter(),
+    private val maxSteps: Int = 25,
+    private val toolTimeoutMs: Long = 10 * 60_000L,
+    /** Cuánto se espera una captura nueva después de una acción (la manda el controlador). */
+    private val frameWaitMs: Long = 900,
+    dispatcher: kotlinx.coroutines.CoroutineDispatcher = Dispatchers.Default,
+) : RealtimeSession {
+
+    override val capabilities = LiveCapabilities(continuousVideo = false, minFrameIntervalMs = 500, inputSampleRate = 16_000)
+
+    private val channel = Channel<LiveEvent>(Channel.UNLIMITED)
+    override val events: Flow<LiveEvent> = channel.receiveAsFlow()
+
+    private val scope = CoroutineScope(SupervisorJob() + dispatcher)
+    private var setup: LiveSetup? = null
+    private val history = ArrayList<ChatMessage>()
+    private val historyLock = Any()
+
+    /** Frases que llegaron mientras se trabaja: se suman antes del próximo paso del modelo. */
+    private val pending = ArrayDeque<String>()
+    @Volatile private var turn: Job? = null
+    @Volatile private var speech: Job? = null
+    private val results = ConcurrentHashMap<String, CompletableDeferred<ToolResult>>()
+
+    @Volatile private var lastFrame: ByteArray? = null
+    @Volatile private var frameVersion = 0
+    private var sentFrameVersion = 0
+    @Volatile private var closed = false
+    private var callSeq = 0
+
+    override suspend fun connect(setup: LiveSetup) {
+        if (configs().isEmpty()) {
+            throw LiveException("Para el modo en vivo con Groq o un modelo local, primero elegí el cerebro en Configuración → Cerebro.")
+        }
+        readiness()?.let { throw LiveException(it) }
+        this.setup = setup
+        synchronized(historyLock) {
+            history.clear()
+            history += ChatMessage(ChatRole.SYSTEM, setup.instructions + "\n\n" + CASCADE_NOTE)
+        }
+    }
+
+    /** No hay conexión que se corte: no hace nada. */
+    override suspend fun reconnect() = Unit
+
+    override fun sendAudio(pcm16k: ShortArray) {
+        if (closed) return
+        when (val e = segmenter.accept(pcm16k)) {
+            SpeechSegmenter.Event.Started -> {
+                // El usuario habla encima: se corta la voz del agente (y el controlador manda una captura nueva).
+                if (speech?.isActive == true) speech?.cancel()
+                channel.trySend(LiveEvent.Interrupted)
+            }
+            is SpeechSegmenter.Event.Ended -> scope.launch { onUtterance(e.pcm) }
+            null -> Unit
+        }
+    }
+
+    override fun sendFrame(jpeg: ByteArray): Boolean {
+        lastFrame = jpeg
+        frameVersion++
+        return true
+    }
+
+    override fun sendText(text: String) {
+        if (closed || text.isBlank()) return
+        scope.launch { onText(text.trim(), fromUser = !text.startsWith("(Aviso de la app")) }
+    }
+
+    override fun sendToolResult(id: String, name: String, result: ToolResult) {
+        results.remove(id)?.complete(result)
+    }
+
+    override fun close() {
+        if (closed) return
+        closed = true
+        results.values.forEach { it.complete(ToolResult("Cancelado.", isError = true)) }
+        results.clear()
+        scope.cancel()
+        channel.close()
+    }
+
+    // ------------------------------------------------------------------ Frases
+
+    private suspend fun onUtterance(pcm: ShortArray) {
+        if (pcm.size < MIN_UTTERANCE_SAMPLES) return
+        val text = try {
+            transcribe(pcm).trim()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            channel.trySend(LiveEvent.ModelTranscript("No pude transcribir lo que dijiste: ${e.message}", true))
+            return
+        }
+        if (text.isEmpty()) return
+        channel.trySend(LiveEvent.UserTranscript(text, true))
+        onText(text, fromUser = true)
+    }
+
+    private fun onText(text: String, fromUser: Boolean) {
+        val running = turn
+        if (running?.isActive == true) {
+            if (fromUser && isStop(text)) {
+                running.cancel()
+                speech?.cancel()
+                synchronized(pending) { pending.clear() }
+                val ids = results.keys.toList()
+                ids.forEach { results.remove(it)?.complete(ToolResult("Cancelado: el usuario dijo que pare.", isError = true)) }
+                if (ids.isNotEmpty()) channel.trySend(LiveEvent.ToolCancel(ids))
+                channel.trySend(LiveEvent.Interrupted)
+                scope.launch { say("Listo, paré."); channel.trySend(LiveEvent.TurnComplete) }
+                return
+            }
+            synchronized(pending) { pending.addLast(text) }
+            return
+        }
+        synchronized(pending) { pending.addLast(text) }
+        turn = scope.launch { runTurn() }
+    }
+
+    // ------------------------------------------------------------------ Turno del modelo
+
+    private suspend fun runTurn() {
+        turnBody()
+        // Si se canceló (el usuario dijo que pare), esto ya no corre: el aviso de fin lo da quien cortó.
+        speech?.join()
+        if (!closed) channel.trySend(LiveEvent.TurnComplete)
+    }
+
+    private suspend fun turnBody() {
+        val s = setup ?: return
+        run {
+            var steps = 0
+            while (steps++ < maxSteps) {
+                takePending().forEach { addMessage(ChatMessage(ChatRole.USER, it)) }
+                attachFrameIfNew()
+                val response = try {
+                    complete(snapshot(), s.tools)
+                } catch (e: LlmException) {
+                    say(e.spokenMessage)
+                    return
+                }
+                addMessage(response.assistantMessage)
+                if (response.text.isNotBlank()) say(response.text)
+                if (response.toolCalls.isEmpty()) {
+                    if (hasPending()) continue
+                    return
+                }
+                val framesBefore = frameVersion
+                for (call in response.toolCalls) {
+                    val id = call.id.ifBlank { "call_${callSeq + 1}" }
+                    val result = runTool(id, call.name, call.arguments)
+                    addMessage(
+                        ChatMessage(
+                            ChatRole.TOOL, result.text, images = listOfNotNull(result.image.takeIf { canSee() }),
+                            toolCallId = id, toolName = call.name, isError = result.isError,
+                        ),
+                    )
+                }
+                // Después de tocar la pantalla, el controlador manda una captura: se la espera un momento.
+                if (canSee() && lastFrame != null) waitForFrame(framesBefore)
+            }
+            say("Me quedé sin pasos para esto. Decime cómo sigo.")
+        }
+    }
+
+    private suspend fun runTool(id: String, name: String, arguments: kotlinx.serialization.json.JsonObject): ToolResult {
+        // Algunos modelos locales repiten o no dan identificadores: el del evento es siempre único.
+        val key = "c${++callSeq}_$id"
+        val done = CompletableDeferred<ToolResult>()
+        results[key] = done
+        channel.trySend(LiveEvent.ToolCall(key, name, arguments))
+        return withTimeoutOrNull(toolTimeoutMs) { done.await() }
+            ?: ToolResult("La herramienta tardó demasiado.", isError = true).also {
+                results.remove(key)
+                channel.trySend(LiveEvent.ToolCancel(listOf(key)))
+            }
+    }
+
+    private suspend fun waitForFrame(before: Int) {
+        if (frameVersion != before) return
+        withTimeoutOrNull(frameWaitMs) {
+            while (frameVersion == before) kotlinx.coroutines.delay(50)
+        }
+    }
+
+    private suspend fun complete(messages: List<ChatMessage>, tools: List<ToolSpec>): LlmResponse {
+        var first: LlmException? = null
+        for (config in configs()) {
+            try {
+                return providerFactory(config).complete(messages, tools)
+            } catch (e: LlmException) {
+                if (first == null) first = e
+            }
+        }
+        throw first ?: LlmException("Sin proveedores de LLM")
+    }
+
+    /** La voz: frase por frase, para que la primera suene apenas está lista. */
+    private suspend fun say(text: String) {
+        val clean = speakable(text)
+        if (clean.isEmpty()) return
+        channel.trySend(LiveEvent.ModelTranscript(clean, true))
+        speech?.join()
+        val job = scope.launch {
+            for (sentence in sentences(clean)) {
+                val pcm = try { synthesize(sentence) } catch (e: CancellationException) { throw e } catch (_: Exception) { null }
+                if (pcm != null && pcm.isNotEmpty()) channel.trySend(LiveEvent.AudioOut(pcm))
+            }
+        }
+        speech = job
+    }
+
+    // ------------------------------------------------------------------ Historial y capturas
+
+    private fun canSee(): Boolean = configs().firstOrNull()?.let { ModelCapabilities.supportsVision(it.type, it.model) } == true
+
+    /** Suma la última captura si cambió desde el paso anterior; las anteriores se sacan para no gastar contexto. */
+    private fun attachFrameIfNew() {
+        val frame = lastFrame ?: return
+        val version = frameVersion
+        if (version == sentFrameVersion || !canSee()) return
+        sentFrameVersion = version
+        synchronized(historyLock) {
+            for (i in history.indices) if (history[i].images.isNotEmpty()) history[i] = history[i].copy(images = emptyList())
+            history += ChatMessage(
+                ChatRole.USER,
+                "(Captura actual de la pantalla, la manda la app)",
+                images = listOf(ImageData(Base64.getEncoder().encodeToString(frame), "image/jpeg")),
+            )
+        }
+    }
+
+    private fun addMessage(message: ChatMessage) = synchronized(historyLock) {
+        history += message
+        trim()
+    }
+
+    /** Deja el sistema y las últimas frases; corta siempre en un mensaje del usuario para no separar herramientas. */
+    private fun trim() {
+        if (history.size <= MAX_HISTORY) return
+        var cut = history.size - MAX_HISTORY
+        while (cut < history.size && history[cut].role != ChatRole.USER) cut++
+        if (cut >= history.size - 1) return
+        val system = history.first()
+        val kept = history.subList(cut, history.size).toList()
+        history.clear()
+        history += system
+        history += kept
+    }
+
+    private fun snapshot(): List<ChatMessage> = synchronized(historyLock) { history.toList() }
+    private fun takePending(): List<String> = synchronized(pending) { pending.toList().also { pending.clear() } }
+    private fun hasPending(): Boolean = synchronized(pending) { pending.isNotEmpty() }
+
+    companion object {
+        private const val MAX_HISTORY = 40
+        /** Menos de un cuarto de segundo es un golpe o un ruido, no una frase. */
+        private const val MIN_UTTERANCE_SAMPLES = 4_000
+
+        const val CASCADE_NOTE =
+            "Lo que dice el usuario te llega ya transcripto, y lo que respondas se lee en voz alta: contestá en una o " +
+                "dos frases cortas, en texto plano, sin listas, emojis ni markdown. Si en la conversación no hay una " +
+                "captura de la pantalla, usá screen_read para ver qué hay antes de tocar algo. Las capturas que te " +
+                "manda la app son la referencia de las coordenadas de computer."
+
+        /** Saca lo que no se puede leer en voz alta (markdown, enlaces, código). */
+        fun speakable(text: String): String = text
+            .replace(Regex("```[\\s\\S]*?```"), " ")
+            .replace(Regex("\\[([^\\]]+)]\\([^)]+\\)"), "$1")
+            .replace(Regex("https?://\\S+"), "el enlace")
+            .replace(Regex("[*_`#>|~]"), "")
+            .replace(Regex("(?m)^\\s*[-•]\\s+"), "")
+            .replace(Regex("\\s+"), " ")
+            .trim()
+
+        /** Corta en frases, juntando las muy cortas para que la voz no suene entrecortada. */
+        fun sentences(text: String): List<String> {
+            val raw = text.split(Regex("(?<=[.!?…:;])\\s+")).map { it.trim() }.filter { it.isNotEmpty() }
+            val out = ArrayList<String>()
+            for (part in raw) {
+                if (out.isNotEmpty() && (out.last().length < 25 || part.length < 12)) out[out.lastIndex] = out.last() + " " + part
+                else out += part
+            }
+            return out
+        }
+    }
+}

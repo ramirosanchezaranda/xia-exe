@@ -147,7 +147,7 @@ class LiveController(
         if (active) return null
         if (usage.remainingSeconds(dailyMinutes()) <= 0) return "Ya usaste los minutos de hoy del modo en vivo."
         val cfg = config()
-            ?: return "Para el modo en vivo necesito una clave de Gemini (o OpenAI). Cargala en Configuración → En vivo."
+            ?: return "Para el modo en vivo necesito una clave de Gemini u OpenAI, o elegí «Groq o modelo local» en Configuración → En vivo."
         frames = frameSource()
         val setup = LiveSetup(
             model = cfg.model,

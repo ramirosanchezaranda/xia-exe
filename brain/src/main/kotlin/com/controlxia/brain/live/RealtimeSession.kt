@@ -7,16 +7,21 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonObject
 
-/** Servicios de voz en vivo (audio de ida y vuelta por WebSocket). Usan la misma clave que su chat. */
+/**
+ * Servicios de voz en vivo. Gemini y OpenAI mandan audio de ida y vuelta por WebSocket con la misma clave que su chat;
+ * [CASCADE] encadena transcripción, el cerebro elegido (Groq, Ollama…) y la voz de Windows, sin clave propia.
+ */
 @Serializable
 enum class LiveProvider(
     val displayName: String,
-    val keyFrom: LlmProviderType,
+    /** De qué proveedor sale la clave; null = no necesita una propia. */
+    val keyFrom: LlmProviderType?,
     val models: List<String>,
     val voices: List<String>,
 ) {
     GEMINI("Gemini Live (Google)", LlmProviderType.GEMINI, listOf("gemini-3.1-flash-live-preview"), listOf("Kore", "Puck", "Aoede", "Charon")),
     OPENAI("OpenAI Realtime", LlmProviderType.OPENAI, listOf("gpt-realtime-2.1", "gpt-realtime-2.1-mini"), listOf("marin", "cedar")),
+    CASCADE("Groq o modelo local (encadenado)", null, listOf(""), listOf("")),
 }
 
 /** Lo que pasa en una sesión en vivo, ya traducido a un vocabulario común a todos los servicios. */

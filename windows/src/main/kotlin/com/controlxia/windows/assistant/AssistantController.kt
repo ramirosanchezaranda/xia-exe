@@ -1,6 +1,7 @@
 package com.controlxia.windows.assistant
 
 import com.controlxia.brain.agent.Assistant
+import com.controlxia.brain.live.CascadeLiveSession
 import com.controlxia.brain.live.GeminiLiveSession
 import com.controlxia.brain.live.LiveProvider
 import com.controlxia.brain.live.OpenAiRealtimeSession
@@ -172,7 +173,8 @@ class AssistantController(
     val llm = LlmConfigResolver(settings, secrets)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val shell = PowerShellHost()
-    private val tts: TextToSpeech = SapiTextToSpeech(shell)
+    private val sapi = SapiTextToSpeech(shell)
+    private val tts: TextToSpeech = sapi
     private val ttsMutex = Mutex()
     private val mic = Microphone()
     private val hotkey = GlobalHotkey { activate() }
@@ -425,8 +427,9 @@ class AssistantController(
 
     private fun liveConfig(): LiveConfig? {
         val prefs = settings.current.live
-        val key = secrets.get(SecretStore.llmKey(prefs.provider.keyFrom))
-        if (key.isBlank()) return null
+        val keyFrom = prefs.provider.keyFrom
+        val key = if (keyFrom == null) "" else secrets.get(SecretStore.llmKey(keyFrom))
+        if (keyFrom != null && key.isBlank()) return null
         return LiveConfig(
             provider = prefs.provider,
             model = prefs.modelOrDefault(),
@@ -489,7 +492,13 @@ class AssistantController(
 
     val live: LiveController = LiveController(
         scope = scope,
-        sessionFactory = { if (it == LiveProvider.GEMINI) GeminiLiveSession(liveHttp) else OpenAiRealtimeSession(liveHttp) },
+        sessionFactory = {
+            when (it) {
+                LiveProvider.GEMINI -> GeminiLiveSession(liveHttp)
+                LiveProvider.OPENAI -> OpenAiRealtimeSession(liveHttp)
+                LiveProvider.CASCADE -> cascadeSession()
+            }
+        },
         config = ::liveConfig,
         tools = ::liveTools,
         permissions = { settings.current.policy(it) },
@@ -507,7 +516,8 @@ class AssistantController(
         activity = activity,
         confirmer = liveConfirmer,
         usage = liveUsage,
-        dailyMinutes = { settings.current.live.dailyMinutes },
+        // El encadenado no cobra por minuto de audio: no tiene tope diario.
+        dailyMinutes = { settings.current.live.let { if (it.provider == LiveProvider.CASCADE) 0 else it.dailyMinutes } },
         board = board,
         onExchange = { user, model -> recordLiveExchange(user, model) },
         bargeInLevel = { settings.current.live.bargeInLevel },
@@ -518,6 +528,22 @@ class AssistantController(
     )
 
     val liveUi: StateFlow<LiveUi> get() = live.ui
+
+    /** Modo en vivo con el cerebro de siempre: Whisper para entender, el LLM elegido y la voz de Windows. */
+    private fun cascadeSession() = CascadeLiveSession(
+        configs = { llm.activeChain() },
+        transcribe = { pcm ->
+            val t = transcriber
+            if (t == null) "" else t.transcribe(pcm, hint = settings.current.agentName).trim().takeUnless { isWhisperHallucination(it) }.orEmpty()
+        },
+        synthesize = { text -> sapi.synthesize(text, settings.current.voice) },
+        readiness = {
+            if (transcriber == null) {
+                "Para el modo en vivo con Groq o un modelo local necesito Whisper: elegilo en Configuración → Voz (con Groq es gratis)."
+            } else null
+        },
+        isStop = { isStopPhrase(it, settings.current.agentName) },
+    )
 
     /** Prende o apaga el modo en vivo (atajo, voz o ícono de la bandeja). */
     fun toggleLive() {

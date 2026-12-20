@@ -30,6 +30,7 @@ import com.controlxia.windows.actions.MouseSpeed
 import com.controlxia.windows.config.OverlayStyle
 import com.controlxia.windows.config.AgentMode
 import com.controlxia.windows.config.SecretStore
+import com.controlxia.windows.config.SttEngine
 import com.controlxia.windows.overlay.parseHexColor
 
 /** Configuración del modo en vivo (spec §6): servicio, voz, atajo, límites y colores de la pizarra. */
@@ -54,29 +55,44 @@ fun LiveSection(app: AppContext) {
             app.settings.update { it.copy(live = it.live.copy(provider = p, model = "", voice = "")) }
         },
     )
-    VSpace()
-    OutlinedTextField(
-        value = live.model,
-        onValueChange = { v -> app.settings.update { it.copy(live = it.live.copy(model = v.trim())) } },
-        label = { Text("Modelo (vacío = ${live.provider.models.first()})") },
-        singleLine = true,
-        modifier = Modifier.fillMaxWidth(),
-    )
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Text("Sugeridos:", style = MaterialTheme.typography.bodySmall, color = Muted)
-        live.provider.models.forEach { model ->
-            TextButton(onClick = { app.settings.update { it.copy(live = it.live.copy(model = model)) } }) { Text(model) }
+    if (live.provider == LiveProvider.CASCADE) {
+        Hint(
+            "Usa el cerebro de Configuración → Cerebro (Groq, Ollama, OpenRouter o el que elijas), entiende con el " +
+                "Whisper de Configuración → Voz y contesta con la voz de Windows. Tarda un poco más que Gemini Live, " +
+                "no tiene tope de minutos y ve la pantalla solo si el modelo acepta imágenes.",
+        )
+        val brain = s.llm.active
+        val whisperReady = s.stt.engine != SttEngine.VOSK
+        Text(
+            "Cerebro: ${brain.displayName} · Transcripción: ${if (whisperReady) "Whisper" else "falta elegir Whisper"}",
+            style = MaterialTheme.typography.bodyMedium,
+            color = if (whisperReady) Green else Warn,
+        )
+    } else {
+        VSpace()
+        OutlinedTextField(
+            value = live.model,
+            onValueChange = { v -> app.settings.update { it.copy(live = it.live.copy(model = v.trim())) } },
+            label = { Text("Modelo (vacío = ${live.provider.models.first()})") },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth(),
+        )
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("Sugeridos:", style = MaterialTheme.typography.bodySmall, color = Muted)
+            live.provider.models.forEach { model ->
+                TextButton(onClick = { app.settings.update { it.copy(live = it.live.copy(model = model)) } }) { Text(model) }
+            }
         }
-    }
-    Dropdown(
-        label = "Voz",
-        options = live.provider.voices,
-        selected = live.voiceOrDefault(),
-        display = { it },
-        onSelect = { v -> app.settings.update { it.copy(live = it.live.copy(voice = v)) } },
-    )
+        Dropdown(
+            label = "Voz",
+            options = live.provider.voices,
+            selected = live.voiceOrDefault(),
+            display = { it },
+            onSelect = { v -> app.settings.update { it.copy(live = it.live.copy(voice = v)) } },
+        )
 
-    ApiKeyRow(app, live.provider)
+        ApiKeyRow(app, live.provider)
+    }
 
     SectionLabel("Atajo")
     OutlinedTextField(
@@ -130,7 +146,10 @@ fun LiveSection(app: AppContext) {
         valueLabel = { if (it == 0) "Sin límite" else "${it * 5} min" },
     ) { v -> app.settings.update { it.copy(live = it.live.copy(dailyMinutes = v * 5)) } }
     val used = remember(live.dailyMinutes) { app.controller.liveUsage.usedTodaySeconds() / 60 }
-    Hint("Hoy usaste $used min. El audio en vivo se cobra por minuto en el servicio que elijas.")
+    Hint(
+        if (live.provider == LiveProvider.CASCADE) "Con «Groq o modelo local» no hay tope: no se cobra por minuto de audio."
+        else "Hoy usaste $used min. El audio en vivo se cobra por minuto en el servicio que elijas.",
+    )
     LabeledSlider(
         "Umbral para interrumpir con parlantes",
         live.bargeInLevel / 100, 5..60,
@@ -181,17 +200,18 @@ private fun ForgetNotesButton(app: AppContext) {
 /** La clave se reutiliza de la del proveedor en Cerebro (LLM): acá solo se muestra y se puede cargar si falta. */
 @Composable
 private fun ApiKeyRow(app: AppContext, provider: LiveProvider) {
-    val keyName = SecretStore.llmKey(provider.keyFrom)
+    val keyFrom = provider.keyFrom ?: return
+    val keyName = SecretStore.llmKey(keyFrom)
     var version by remember(provider) { mutableStateOf(0) }
     val present = remember(provider, version) { app.secrets.get(keyName).isNotBlank() }
     SectionLabel("Clave")
     Text(
-        if (present) "Se usa la clave de ${provider.keyFrom.displayName} que ya cargaste." else "Falta la clave de ${provider.keyFrom.displayName}.",
+        if (present) "Se usa la clave de ${keyFrom.displayName} que ya cargaste." else "Falta la clave de ${keyFrom.displayName}.",
         style = MaterialTheme.typography.bodyMedium,
         color = if (present) Green else Warn,
     )
     if (!present) {
-        SecretField("Clave de ${provider.keyFrom.displayName}", "") { v ->
+        SecretField("Clave de ${keyFrom.displayName}", "") { v ->
             app.secrets.set(keyName, v)
             version++
         }
