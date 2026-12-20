@@ -1,5 +1,7 @@
 package com.controlxia.windows.voice
 
+import com.controlxia.brain.llm.await
+
 import com.controlxia.brain.llm.HttpJson
 import io.github.givimad.whisperjni.WhisperContext
 import io.github.givimad.whisperjni.WhisperFullParams
@@ -60,7 +62,7 @@ class CloudWhisper(
             .build()
         val request = Request.Builder().url(url).header("Authorization", "Bearer $apiKey").post(body).build()
         try {
-            client.newCall(request).execute().use { response ->
+            client.newCall(request).await().use { response ->
                 val text = response.body?.string().orEmpty()
                 if (!response.isSuccessful) throw TranscriptionException("HTTP ${response.code}: ${text.take(300)}")
                 val json = HttpJson.json.parseToJsonElement(text) as? JsonObject
@@ -68,6 +70,8 @@ class CloudWhisper(
                 (json["text"] as? JsonPrimitive)?.content?.trim().orEmpty()
             }
         } catch (e: TranscriptionException) {
+            throw e
+        } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
         } catch (e: Exception) {
             throw TranscriptionException("Error de red: ${e.message}", e)

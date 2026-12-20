@@ -17,6 +17,7 @@ import com.controlxia.brain.tools.ToolGroup
 import com.controlxia.brain.tools.ToolRouter
 import com.controlxia.brain.tools.ToolResult
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.json.JsonObject
@@ -72,6 +73,8 @@ class Assistant(
     /** Si el pedido usa alguna de estas, es una tarea larga y el límite pasa a [maxTaskSteps]. */
     private val longTaskTools: Set<String> = setOf("computer", "do_steps"),
     private val maxTaskSteps: Int = 60,
+    /** Registro paso a paso (modelo, herramientas, tiempos, errores) para encontrar por qué algo no anduvo. */
+    private val trace: (String) -> Unit = {},
 ) {
 
     /** Permisos y guardia de repeticiones de este asistente (la comparte el `do_steps`). */
@@ -109,9 +112,20 @@ class Assistant(
     suspend fun process(
         command: String,
         onProgress: (String) -> Unit = {},
-    ): AssistantReply = mutex.withLock {
+    ): AssistantReply {
+        if (mutex.isLocked) {
+            trace("espera: hay un pedido anterior todavía en marcha")
+            onProgress("Termino lo anterior y sigo…")
+        }
+        return mutex.withLock { processLocked(command, onProgress) }
+    }
+
+    private suspend fun processLocked(command: String, onProgress: (String) -> Unit): AssistantReply {
+        val started = System.currentTimeMillis()
+        trace("pedido: «${command.take(200)}»")
         val configs = llmConfigs()
         if (configs.isEmpty()) {
+            trace("sin cerebro configurado")
             return AssistantReply(
                 spoken = "Necesito que configures el cerebro para poder entenderte.",
                 error = "LLM sin configurar",
@@ -169,7 +183,16 @@ class Assistant(
                 val byName = stepTools.associateBy { it.spec.name }
                 val visionStep = groups != null && groups.any { it.needsVision && it.id in activeGroups }
                 val stepConfigs = if (visionStep) screenConfigs().ifEmpty { configs } else configs
+                val chars = messages.sumOf { it.content.length } + stepTools.sumOf { it.spec.description.length + it.spec.parameters.toString().length }
+                trace(
+                    "paso ${step + 1}: ${stepConfigs.first().type}/${stepConfigs.first().model} · ${messages.size} mensajes · " +
+                        "${stepTools.size} herramientas · ~${chars / 4} tokens" + if (messages.any { it.images.isNotEmpty() }) " · con captura" else "",
+                )
                 val response = completeWithFallback(stepConfigs, messages, stepTools.map { it.spec }, onProgress)
+                trace(
+                    "respuesta: " + if (response.toolCalls.isEmpty()) "«${response.text.take(160)}»"
+                    else "pide ${response.toolCalls.joinToString { it.name }}",
+                )
                 memory.add(response.assistantMessage)
 
                 if (response.toolCalls.isEmpty()) {
@@ -190,6 +213,7 @@ class Assistant(
                     if (!tryFinish()) continue
                     rememberGroups(groups, activeGroups, actions)
                     val spoken = toSpeakable(text).ifBlank { "Listo." }
+                    trace("listo en ${(System.currentTimeMillis() - started) / 1000.0} s, ${actions.size} acciones")
                     return AssistantReply(spoken, actions)
                 }
 
@@ -206,6 +230,7 @@ class Assistant(
                         outcome.result
                     }
                     results += tool to result
+                    trace("herramienta ${call.name} ${if (result.isError) "FALLÓ" else "ok"}: ${result.text.lineSequence().firstOrNull().orEmpty().take(160)}")
                     memory.add(
                         ChatMessage(
                             role = ChatRole.TOOL,
@@ -238,13 +263,16 @@ class Assistant(
             memory.add(ChatMessage(ChatRole.ASSISTANT, spoken))
             return AssistantReply(spoken, actions, error = "Límite de $used pasos")
         } catch (e: CancellationException) {
+            trace("cancelado")
             memory.add(ChatMessage(ChatRole.ASSISTANT, "(pedido cancelado)"))
             throw e
         } catch (e: LlmException) {
+            trace("ERROR del proveedor ${e.statusCode ?: "(red)"}: ${e.message.orEmpty().take(400)}")
             // Se dice una frase corta; el JSON del proveedor queda en el historial.
             memory.add(ChatMessage(ChatRole.ASSISTANT, "(error: ${e.message})"))
             return AssistantReply(e.spokenMessage, actions, error = e.message)
         } catch (e: Exception) {
+            trace("ERROR: ${e::class.simpleName}: ${e.message}")
             val spoken = "Tuve un problema para procesar eso: ${e.message}"
             memory.add(ChatMessage(ChatRole.ASSISTANT, "(error: ${e.message})"))
             return AssistantReply(spoken, actions, error = e.message)
@@ -260,6 +288,7 @@ class Assistant(
         const val MAX_IDENTICAL_CALLS = 2
         /** Hasta cuánto se espera si el proveedor pide esperar (límite por minuto de Groq). */
         const val MAX_WAIT_MS = 25_000L
+        const val SLOW_NOTICE_MS = 6_000L
     }
 
     private suspend fun completeWithFallback(
@@ -271,8 +300,9 @@ class Assistant(
         var firstError: LlmException? = null
         for ((index, config) in configs.withIndex()) {
             try {
-                return providerFactory(config).complete(messages, specs)
+                return timed(config, onProgress) { providerFactory(config).complete(messages, specs) }
             } catch (e: LlmException) {
+                trace("falló ${config.type}/${config.model}: ${e.statusCode ?: "red"} ${e.message.orEmpty().take(300)}")
                 if (firstError == null) firstError = e
                 // Sin respaldo que probar: si el proveedor pide esperar poco, se espera y se reintenta una vez.
                 val wait = e.retryAfterMs
@@ -289,6 +319,29 @@ class Assistant(
         }
         throw firstError ?: LlmException("Sin proveedores de LLM")
     }
+
+    /**
+     * Mide la llamada al modelo y, si tarda, lo va diciendo en pantalla ("Sigue pensando… 12 s") para que no
+     * parezca colgado; queda en el registro cuánto tardó.
+     */
+    private suspend fun timed(config: LlmConfig, onProgress: (String) -> Unit, call: suspend () -> LlmResponse): LlmResponse =
+        kotlinx.coroutines.coroutineScope {
+            val start = System.currentTimeMillis()
+            val ticker = launch {
+                kotlinx.coroutines.delay(SLOW_NOTICE_MS)
+                while (true) {
+                    val s = (System.currentTimeMillis() - start) / 1000
+                    onProgress("${config.model} sigue pensando… $s s")
+                    if (s >= 30 && s % 30 < 3) trace("sigue esperando a ${config.type}/${config.model}: $s s")
+                    kotlinx.coroutines.delay(3_000)
+                }
+            }
+            try {
+                call().also { trace("${config.model} respondió en ${(System.currentTimeMillis() - start) / 1000.0} s") }
+            } finally {
+                ticker.cancel()
+            }
+        }
 
     /** Anota en la memoria un pedido que se resolvió sin el modelo, para que el siguiente lo sepa. */
     fun remember(command: String, reply: String) {

@@ -168,14 +168,18 @@ class LiveController(
         userBuf.clear(); modelBuf.clear(); newTurn = true; failures = 0; pendingSeconds = 0
         _ui.value = LiveUi(state = LiveState.CONNECTING, status = "Conectando…", sharingScreen = frames != null)
         val s = sessionFactory(cfg.provider)
+        val connectAt = System.currentTimeMillis()
+        Log.i("En vivo: arranca ${cfg.provider} · modelo ${cfg.model.ifBlank { "(el del cerebro)" }} · ${setup.tools.size} herramientas · pantalla ${frames != null}")
         try {
             s.connect(setup)
+            Log.i("En vivo: conectado en ${(System.currentTimeMillis() - connectAt) / 1000.0} s")
         } catch (e: CancellationException) {
             s.close()
             throw e
         } catch (e: Exception) {
             s.close()
             val message = if (e is LiveException) e.message.orEmpty() else "No pude conectar: ${e.message}"
+            Log.e("En vivo: no conectó", e)
             _ui.value = LiveUi(state = LiveState.ERROR, status = message)
             return message
         }
@@ -325,6 +329,7 @@ class LiveController(
                 if (event.final) {
                     userBuf.setLength(0)
                     userBuf.append(event.text.trim())
+                    Log.i("En vivo: oí «${event.text.trim().take(160)}»")
                     gate.resetRepeats()
                 } else {
                     userBuf.append(event.text)
@@ -352,6 +357,7 @@ class LiveController(
                 val user = userBuf.toString().trim()
                 val model = modelBuf.toString().trim()
                 if (user.isNotEmpty() || model.isNotEmpty()) onExchange(user, model)
+                if (model.isNotEmpty()) Log.i("En vivo: dijo «${model.take(160)}»")
                 newTurn = true
                 if (running == null && queued == 0) setState(LiveState.LISTENING)
             }

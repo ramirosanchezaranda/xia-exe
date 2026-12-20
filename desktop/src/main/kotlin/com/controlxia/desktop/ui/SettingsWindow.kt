@@ -47,6 +47,7 @@ private enum class Section(val title: String) {
     PHONE(Texts.SECTION_PHONE),
     HISTORY(Texts.SECTION_HISTORY),
     PRIVACY(Texts.SECTION_PRIVACY),
+    DIAGNOSTICS("Diagnóstico"),
 }
 
 /** Ventana de configuración (RF-20), con la misma estructura que Android. */
@@ -74,10 +75,11 @@ fun SettingsWindow(app: AppContext, onClose: () -> Unit) {
                     }
                     Box(Modifier.width(1.dp).fillMaxHeight().background(Hairline))
                     // Cada sección tiene su propio scroll: al volver a una, arranca arriba y entra con su animación.
+                    Column(Modifier.weight(1f).fillMaxHeight()) {
                     AnimatedContent(
                         targetState = section,
                         transitionSpec = Motion.pageChange(),
-                        modifier = Modifier.weight(1f).fillMaxHeight(),
+                        modifier = Modifier.weight(1f).fillMaxWidth(),
                     ) { shown ->
                         Column(
                             Modifier.fillMaxSize()
@@ -95,9 +97,13 @@ fun SettingsWindow(app: AppContext, onClose: () -> Unit) {
                                 Section.PHONE -> PhoneSection(app)
                                 Section.HISTORY -> HistorySection(app)
                                 Section.PRIVACY -> PrivacySection(app)
+                                Section.DIAGNOSTICS -> DiagnosticsSection(app)
                             }
                             Spacer(Modifier.height(40.dp))
                         }
+                    }
+                    Box(Modifier.fillMaxWidth().height(1.dp).background(Hairline))
+                    SaveBar(app)
                     }
                 }
             }

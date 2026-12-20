@@ -74,7 +74,7 @@ object HttpJson {
 
     private suspend fun executeOnce(request: Request): JsonObject = withContext(Dispatchers.IO) {
         try {
-            client.newCall(request).execute().use { response ->
+            client.newCall(request).await().use { response ->
                 val text = response.body?.string().orEmpty()
                 if (!response.isSuccessful) {
                     throw LlmException("HTTP ${response.code}: ${text.take(500)}", statusCode = response.code).apply {
@@ -86,6 +86,10 @@ object HttpJson {
             }
         } catch (e: LlmException) {
             throw e
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: java.net.SocketTimeoutException) {
+            throw LlmException("El proveedor no respondió a tiempo (${request.url.host}).", e)
         } catch (e: Exception) {
             throw LlmException("Error de red: ${e.message}", e)
         }

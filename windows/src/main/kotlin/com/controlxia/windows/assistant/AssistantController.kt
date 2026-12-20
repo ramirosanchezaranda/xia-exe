@@ -365,6 +365,7 @@ class AssistantController(
         systemPrompt = { systemPrompt(settings.current) },
         toolGroups = { toolGroups() },
         screenConfigs = { llm.screenChain() },
+        trace = { Log.i("Cerebro: $it") },
         beforeTool = { tool, call ->
             val category = tool.categoryFor(call.arguments)
             val fromPhone = kotlin.coroutines.coroutineContext[RemoteRequest.Key] != null
@@ -466,6 +467,7 @@ class AssistantController(
             systemPrompt = { systemPrompt(settings.current) },
             toolGroups = { toolGroups(steps = taskSteps) },
             screenConfigs = { llm.screenChain() },
+            trace = { Log.i("Tarea en vivo: $it") },
             beforeTool = { tool, call ->
                 modeCheck(tool, call) ?: if (tool.categoryFor(call.arguments) in UI_CATEGORIES) live.waitForUser() else null
             },
@@ -545,7 +547,7 @@ class AssistantController(
         },
         isStop = { isStopPhrase(it, settings.current.agentName) },
         toolGroups = { toolGroups(vision = hasVision(), steps = liveSteps) },
-        onError = { Log.i("En vivo (encadenado): $it") },
+        log = { Log.i("En vivo (encadenado): $it") },
     )
 
     /** Prende o apaga el modo en vivo (atajo, voz o ícono de la bandeja). */
@@ -608,7 +610,8 @@ class AssistantController(
     /** Si el usuario está usando la PC, espera a que pare. Devuelve el motivo si se rindió. */
     private suspend fun waitForUserToStop(): String? {
         if (!activity.isActive()) return null
-        _ui.update { it.copy(status = "Espero a que termines…") }
+        Log.i("Acción: espera a que el usuario suelte el mouse/teclado")
+        _ui.update { it.copy(status = "Espero a que termines de usar el mouse o el teclado…") }
         return if (activity.awaitIdle()) null else "No lo hice: el usuario siguió usando la PC más de un minuto."
     }
 
@@ -894,6 +897,7 @@ class AssistantController(
 
     /** Palabra de activación o atajo: empieza a escuchar un pedido. */
     fun activate() {
+        Log.i("Voz: activación (palabra o atajo) · fase ${_ui.value.phase} · en vivo ${live.isActive}")
         if (live.isActive || liveStarting.get()) return
         val phase = _ui.value.phase
         if (phase == Phase.CONFIRMING) return
@@ -923,6 +927,7 @@ class AssistantController(
     /** Pedido escrito desde el indicador flotante: se suma a la misma conversación. */
     fun submitText(text: String) {
         if (text.isBlank()) return
+        Log.i("Pedido escrito: «${text.take(120)}»")
         tts.stop()
         hideJob?.cancel()
         if (taskRunning) {
@@ -1019,6 +1024,35 @@ class AssistantController(
     }
 
     /** Olvida el contexto del LLM y empieza una conversación nueva. */
+    // ------------------------------------------------------------ Diagnóstico
+
+    /** El informe para mandar cuando algo no anda: configuración sin claves, estado actual y el registro. */
+    fun diagnosticReport(lines: Int = 400): String {
+        val ui = _ui.value
+        val l = live.ui.value
+        val status = listOf(
+            "Asistente: fase ${ui.phase} · tarea en marcha ${ui.taskRunning} · estado «${ui.status}»",
+            "Micrófono y activación: ${ui.wakeStatus.ifBlank { "-" }} · voz lista ${ui.voiceInputReady}",
+            "Transcripción: ${ui.transcriberStatus.ifBlank { "-" }}",
+            "En vivo: ${l.state}" + (if (l.status.isNotBlank()) " · «${l.status}»" else "") +
+                (if (l.lastAction.isNotBlank()) " · última acción ${if (l.lastActionOk) "ok" else "FALLÓ"}: ${l.lastAction}" else ""),
+        )
+        return Diagnostics.report(
+            settings.current,
+            hasKey = { secrets.get(SecretStore.llmKey(it)).isNotBlank() },
+            status = status,
+            log = Diagnostics.tail(lines = lines),
+        )
+    }
+
+    /** Un aviso en la bandeja del sistema. */
+    fun notify(title: String, message: String) {
+        _notices.tryEmit(Notice(title, message))
+    }
+
+    /** Guarda el informe en el Escritorio y devuelve la ruta. */
+    fun saveDiagnosticReport(): java.io.File = Diagnostics.saveToDesktop(diagnosticReport())
+
     fun forgetConversation() {
         assistant.memory.clear()
         conversationId = null
@@ -1055,9 +1089,12 @@ class AssistantController(
                     delay(200) // que el sonido no entre en la transcripción
                 }
                 val silence = if (first) FIRST_LISTEN_TIMEOUT_MS else settings.current.followUpSeconds * 1000L
+                val heardAt = System.currentTimeMillis()
                 val heard = listenOnce(silence) { partial -> _ui.update { it.copy(transcript = partial) } }
+                Log.i("Voz: Vosk oyó «${heard.text.take(120)}» (${heard.audio.size / 16} ms de audio, ${(System.currentTimeMillis() - heardAt) / 1000.0} s)")
                 val text = if (heard.text.isBlank()) "" else refine(heard)
                 if (text.isBlank()) {
+                    Log.i("Voz: no se entendió nada")
                     _ui.update { it.copy(transcript = "", status = if (first) "No te escuché" else "") }
                     break
                 }
@@ -1094,6 +1131,7 @@ class AssistantController(
         }
         // Lo cotidiano se resuelve sin el modelo: al instante y sin gastar tokens.
         DirectCommands.parse(text, settings.current.agentName, _ui.value.numbers.isNotEmpty())?.let { command ->
+            Log.i("Pedido directo (sin modelo): ${command::class.simpleName}")
             if (command == DirectCommands.LiveMode) {
                 // Los pedidos del teléfono nunca prenden el modo en vivo: abre el micrófono de la PC.
                 if (kotlin.coroutines.coroutineContext[RemoteRequest.Key] != null) {
@@ -1219,11 +1257,12 @@ class AssistantController(
         val t = transcriber ?: return heard.text
         if (heard.audio.size < MIN_WHISPER_SAMPLES) return heard.text
         _ui.update { it.copy(transcript = heard.text, status = "Transcribiendo…") }
-        return runCatching { t.transcribe(heard.audio, hint = settings.current.agentName) }
-            .onFailure { Log.e("Transcripción con ${t.label}", it) }
+        val start = System.currentTimeMillis()
+        val result = runCatching { t.transcribe(heard.audio, hint = settings.current.agentName) }
+            .onFailure { if (it is CancellationException) throw it else Log.e("Transcripción con ${t.label}", it) }
             .getOrNull()
-            ?.takeUnless { isWhisperHallucination(it) }
-            ?: heard.text
+        Log.i("Voz: ${t.label} → «${result.orEmpty().take(160)}» en ${(System.currentTimeMillis() - start) / 1000.0} s")
+        return result?.takeUnless { isWhisperHallucination(it) } ?: heard.text
     }
 
     /** Graba una frase y devuelve lo que entendió cada motor, para la configuración. */
@@ -1270,9 +1309,20 @@ class AssistantController(
         return result
     }
 
+    /**
+     * Dice [text] con la voz de Windows. Si la voz se cuelga, no traba al asistente: se corta al pasar el
+     * tiempo razonable para esa frase y queda en el registro.
+     */
     private suspend fun say(text: String) = ttsMutex.withLock {
-        runCatching { tts.speak(text, settings.current.voice) }
-            .onFailure { if (it is CancellationException) throw it else Log.e("Voz", it) }
+        val limit = (8_000L + text.length * 120L).coerceAtMost(120_000L)
+        val done = withTimeoutOrNull(limit) {
+            runCatching { tts.speak(text, settings.current.voice) }
+                .onFailure { if (it is CancellationException) throw it else Log.e("Voz", it) }
+        }
+        if (done == null) {
+            tts.stop()
+            Log.i("Voz: la voz de Windows no terminó en ${limit / 1000} s; se cortó")
+        }
     }
 
     private fun scheduleHide(afterMs: Long = HIDE_AFTER_MS) {

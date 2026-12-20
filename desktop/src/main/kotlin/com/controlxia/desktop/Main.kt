@@ -11,6 +11,7 @@ import androidx.compose.ui.window.Notification
 import androidx.compose.ui.window.Tray
 import androidx.compose.ui.window.application
 import androidx.compose.ui.window.rememberTrayState
+import com.controlxia.desktop.ui.copyToClipboard
 import com.controlxia.desktop.ui.AppContext
 import com.controlxia.desktop.ui.BoardOverlay
 import com.controlxia.desktop.ui.LiveOrb
@@ -89,6 +90,12 @@ fun main(args: Array<String>) {
                 CheckboxItem(Texts.TRAY_PAUSE, checked = s.listeningPaused, onCheckedChange = { controller.setPaused(it) })
                 Item(Texts.TRAY_SETTINGS, onClick = { settingsOpen = true })
                 Item(Texts.TRAY_FORGET, onClick = { controller.forgetConversation() })
+                Item("Copiar informe de diagnóstico", onClick = {
+                    Thread {
+                        runCatching { copyToClipboard(controller.diagnosticReport()) }
+                        controller.notify("Informe copiado", "Pegalo en el chat con Ctrl+V para ver qué pasó.")
+                    }.start()
+                })
                 Separator()
                 Item(Texts.TRAY_EXIT, onClick = {
                     controller.shutdown()

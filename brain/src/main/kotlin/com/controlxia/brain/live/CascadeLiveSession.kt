@@ -53,8 +53,8 @@ class CascadeLiveSession(
      */
     private val toolGroups: () -> List<ToolGroup> = { emptyList() },
     private val segmenter: SpeechSegmenter = SpeechSegmenter(),
-    /** Para el registro: errores del proveedor o de la transcripción. */
-    private val onError: (String) -> Unit = {},
+    /** Para el registro: cada frase, cada paso del modelo y los errores. */
+    private val log: (String) -> Unit = {},
     private val maxSteps: Int = 25,
     private val toolTimeoutMs: Long = 10 * 60_000L,
     /** Cuánto se espera una captura nueva después de una acción (la manda el controlador). */
@@ -146,10 +146,11 @@ class CascadeLiveSession(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            onError("transcripción: ${e.message}")
+            log("transcripción: ${e.message}")
             channel.trySend(LiveEvent.ModelTranscript("No pude transcribir lo que dijiste: ${e.message}", true))
             return
         }
+        log("oí «${text.take(160)}» (${pcm.size / 16} ms de audio)")
         if (text.isEmpty()) return
         channel.trySend(LiveEvent.UserTranscript(text, true))
         onText(text, fromUser = true)
@@ -197,10 +198,17 @@ class CascadeLiveSession(
                 said.forEach { active += ToolRouter.matching(it, groups) }
                 attachFrameIfNew()
                 val offered = offeredTools(s.tools, groups, active)
+                val askedAt = System.currentTimeMillis()
+                log("paso $steps: ${offered.specs.size} herramientas")
                 val response = try {
-                    complete(snapshot(), offered.specs)
+                    complete(snapshot(), offered.specs).also {
+                        log(
+                            "respuesta en ${(System.currentTimeMillis() - askedAt) / 1000.0} s: " +
+                                if (it.toolCalls.isEmpty()) "«${it.text.take(160)}»" else "pide ${it.toolCalls.joinToString { c -> c.name }}",
+                        )
+                    }
                 } catch (e: LlmException) {
-                    onError("cerebro: ${e.statusCode ?: "red"} ${e.message.orEmpty().take(300)}")
+                    log("cerebro: ${e.statusCode ?: "red"} ${e.message.orEmpty().take(300)}")
                     say(e.spokenMessage)
                     return
                 }
