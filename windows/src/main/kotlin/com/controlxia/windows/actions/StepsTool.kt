@@ -25,6 +25,8 @@ class StepsTool(
     private val byName: (String) -> Tool?,
     private val gate: () -> ToolGate,
     private val snapshot: suspend () -> ScreenSnapshot?,
+    /** La ventana en primer plano («proceso — título»); null si no se sabe. Sirve para validar cada paso. */
+    private val foreground: suspend () -> String? = { null },
 ) : Tool {
 
     override val spec = ToolSpec(
@@ -78,9 +80,20 @@ class StepsTool(
 
         val before = runCatching { snapshot() }.getOrNull()
         val done = mutableListOf<String>()
+        // La ventana con la que cuentan los números de elementos; la cambian a propósito los pasos que cambian de ventana.
+        var expected = runCatching { foreground() }.getOrNull()
         for ((i, step) in steps.withIndex()) {
             step!!
             val name = step.str("tool")
+            // Como la validación de UFO²: un número de elemento solo vale en la ventana donde se vio.
+            if (expected != null && usesNumber(step)) {
+                val now = runCatching { foreground() }.getOrNull()
+                if (now != null && now != expected) {
+                    val hecho = if (done.isEmpty()) "" else " Hice: ${done.joinToString("; ")}."
+                    return error("La ventana cambió a «$now» antes del paso ${i + 1}, así que sus números ya no valen.$hecho " +
+                        "No hice los pasos siguientes: mirá la pantalla y seguí.")
+                }
+            }
             if (name == WAIT) {
                 delay((step.intOrNull("ms") ?: DEFAULT_WAIT_MS).coerceIn(0, MAX_WAIT_MS).toLong())
                 done += "${i + 1}) esperé"
@@ -92,10 +105,15 @@ class StepsTool(
                 return error("Paso ${i + 1} (${label(step)}) falló: ${outcome.result.text}.$hecho No hice los pasos siguientes.")
             }
             done += "${i + 1}) ${label(step)}"
+            if (name in CHANGES_WINDOW) expected = runCatching { foreground() }.getOrNull()
         }
         val after = runCatching { snapshot() }.getOrNull()
         return ToolResult("Hecho: ${done.joinToString("; ")}. ${SceneDiff.between(before, after)}".trim())
     }
+
+    private fun usesNumber(step: JsonObject): Boolean =
+        (step.str("tool") in setOf("screen_tap", "screen_type") && step.intOrNull("number") != null && step.str("label").isBlank()) ||
+            (step.str("tool") == "computer" && step.intOrNull("element") != null)
 
     /** Los campos presentes del paso, menos `tool`. */
     private fun stepArguments(step: JsonObject): JsonObject = buildJsonObject {
@@ -118,6 +136,7 @@ class StepsTool(
         const val MAX_WAIT_MS = 3000
         private const val DEFAULT_WAIT_MS = 500
         private val LOOKING = setOf("screenshot", "zoom")
+        private val CHANGES_WINDOW = setOf("open_app", "switch_to_window", "window_action")
         val STEP_TOOLS = setOf(
             "screen_tap", "screen_type", "app_command", "press_keys", "type_text", "computer",
             "switch_to_window", "open_app", "window_action",

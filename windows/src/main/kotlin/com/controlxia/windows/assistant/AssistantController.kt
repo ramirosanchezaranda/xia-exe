@@ -186,6 +186,9 @@ class AssistantController(
 
     private fun foregroundProcess(): String? = WindowManager.active()?.process
 
+    /** «proceso — título» de la ventana activa (para validar las tandas de do_steps). */
+    private fun foregroundWindow(): String? = runCatching { WindowManager.active() }.getOrNull()?.let { "${it.process} — ${it.title}" }
+
     /** Olvida todo lo que el agente anotó de los programas. */
     fun clearAppNotes() = appNotes.clearAll()
 
@@ -254,6 +257,7 @@ class AssistantController(
         byName = ::stepByName,
         gate = { assistant.gate },
         snapshot = { runCatching { toolset.control.read() }.getOrNull() },
+        foreground = ::foregroundWindow,
     )
 
     private fun stepByName(name: String): Tool? =
@@ -312,6 +316,7 @@ class AssistantController(
             byName = { name -> if (name == ComputerTool.NAME) liveComputer else toolset.all.firstOrNull { it.spec.name == name } },
             gate = { live.gate },
             snapshot = { runCatching { toolset.control.read() }.getOrNull() },
+            foreground = ::foregroundWindow,
         )
     }
 
@@ -347,6 +352,7 @@ class AssistantController(
             byName = ::stepByName,
             gate = { taskAssistant.gate },
             snapshot = { runCatching { toolset.control.read() }.getOrNull() },
+            foreground = ::foregroundWindow,
         )
     }
 

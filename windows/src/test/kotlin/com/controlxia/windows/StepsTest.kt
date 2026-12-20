@@ -55,6 +55,30 @@ class StepsTest {
         assertTrue(stepsTool().run(steps(many)).isError); assertTrue(log.isEmpty())
     }
 
+    @Test fun `numbered steps stop when another window shows up in the middle`() = runTest {
+        var fg = "word — Doc1"
+        val tap = tool("screen_tap", "x", ActionCategory.SCREEN_CONTROL) { args -> log += "screen_tap $args"; fg = "word — Guardar como"; ToolResult("ok") }
+        val all = tools + ("screen_tap" to tap)
+        val tool = StepsTool({ all[it] }, { ToolGate({ PermissionPolicy.ALLOW }, { true }) }, { snap("Doc1") }, foreground = { fg })
+        val r = tool.run(steps("""[{"tool":"screen_tap","number":3},{"tool":"screen_tap","number":5}]"""))
+        assertTrue(r.isError)
+        assertTrue(r.text.contains("La ventana cambió a «word — Guardar como»"), r.text)
+        assertTrue(r.text.contains("1) screen_tap 3"))
+        assertEquals(1, log.size)
+        // Por nombre sí sigue: el elemento se busca en la ventana nueva.
+        fg = "word — Doc1"; log.clear()
+        assertFalse(tool.run(steps("""[{"tool":"screen_tap","number":3},{"tool":"screen_tap","label":"Guardar"}]""")).isError)
+        assertEquals(2, log.size)
+    }
+
+    @Test fun `opening a program in the batch does not count as an unexpected window`() = runTest {
+        var fg = "explorer — Escritorio"
+        val open = tool("open_app", "x", ActionCategory.OPEN_APPS) { fg = "notepad — Sin título"; ToolResult("ok") }
+        val all = tools + ("open_app" to open)
+        val tool = StepsTool({ all[it] }, { ToolGate({ PermissionPolicy.ALLOW }, { true }) }, { snap("x") }, foreground = { fg })
+        assertFalse(tool.run(steps("""[{"tool":"open_app","app_name":"bloc de notas"},{"tool":"screen_tap","number":2}]""")).isError)
+    }
+
     @Test fun `each step goes through the gate`() = runTest {
         val r = stepsTool(PermissionPolicy.BLOCK).run(steps("""[{"tool":"screen_tap","number":1}]"""))
         assertTrue(r.isError); assertTrue(log.isEmpty())
