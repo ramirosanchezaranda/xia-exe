@@ -82,8 +82,14 @@ class ToolGate(
         } catch (e: Exception) {
             ToolResult("Error al ejecutar ${call.name}: ${e.message}", isError = true)
         }
+        // Después de una acción la pantalla cambió: volver a mirarla ya no es repetir.
+        if (!isObservation(call.name)) repeats.keys.removeAll { key -> isObservation(key.substringBefore('{')) }
         return GateOutcome(result, action(call, result.text, if (result.isError) ActionStatus.FAILED else ActionStatus.DONE))
     }
+
+    /** Herramientas que solo miran (leer la pantalla, listar ventanas, leer notas): no cambian nada. */
+    private fun isObservation(name: String): Boolean =
+        name.contains("read") || name.startsWith("list_") || name.contains("screenshot") || name == "load_tools"
 
     /** Devuelve null si la acción puede ejecutarse, o la acción rechazada con el motivo. */
     private suspend fun authorize(tool: Tool, call: ToolCall): ExecutedAction? {

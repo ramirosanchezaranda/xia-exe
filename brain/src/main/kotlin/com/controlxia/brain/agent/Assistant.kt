@@ -287,7 +287,8 @@ class Assistant(
     private companion object {
         const val MAX_IDENTICAL_CALLS = 2
         /** Hasta cuánto se espera si el proveedor pide esperar (límite por minuto de Groq). */
-        const val MAX_WAIT_MS = 25_000L
+        const val MAX_WAIT_MS = 60_000L
+        const val MAX_429_RETRIES = 3
         const val SLOW_NOTICE_MS = 6_000L
     }
 
@@ -298,21 +299,28 @@ class Assistant(
         onProgress: (String) -> Unit,
     ): LlmResponse {
         var firstError: LlmException? = null
-        for ((index, config) in configs.withIndex()) {
+        // Un respaldo igual al principal no es otro intento: solo gasta el mismo límite.
+        val chain = configs.distinctBy { Triple(it.type, it.model, it.baseUrl) }
+        for ((index, config) in chain.withIndex()) {
             try {
                 return timed(config, onProgress) { providerFactory(config).complete(messages, specs) }
             } catch (e: LlmException) {
                 trace("falló ${config.type}/${config.model}: ${e.statusCode ?: "red"} ${e.message.orEmpty().take(300)}")
                 if (firstError == null) firstError = e
-                // Sin respaldo que probar: si el proveedor pide esperar poco, se espera y se reintenta una vez.
-                val wait = e.retryAfterMs
-                if (index == configs.lastIndex && e.statusCode == 429 && wait != null && wait <= MAX_WAIT_MS) {
-                    onProgress("El proveedor pide esperar ${(wait + 999) / 1000} s…")
+                // Sin respaldo que probar: límite por minuto (Groq gratis). Se espera lo que pide y se reintenta;
+                // el presupuesto de tokens ya frena los pedidos siguientes para no volver a chocar.
+                var error: LlmException = e
+                var retries = 0
+                while (index == chain.lastIndex && error.statusCode == 429 && retries++ < MAX_429_RETRIES) {
+                    val wait = error.retryAfterMs ?: break
+                    if (wait > MAX_WAIT_MS) break
+                    onProgress("Espero ${(wait + 999) / 1000} s por el límite gratis del proveedor…")
+                    trace("límite del proveedor: espero ${wait / 1000.0} s y reintento")
                     kotlinx.coroutines.delay(wait + 500)
-                    return try {
-                        providerFactory(config).complete(messages, specs)
+                    try {
+                        return timed(config, onProgress) { providerFactory(config).complete(messages, specs) }
                     } catch (again: LlmException) {
-                        throw firstError
+                        error = again
                     }
                 }
             }
@@ -327,17 +335,20 @@ class Assistant(
     private suspend fun timed(config: LlmConfig, onProgress: (String) -> Unit, call: suspend () -> LlmResponse): LlmResponse =
         kotlinx.coroutines.coroutineScope {
             val start = System.currentTimeMillis()
+            val progress = com.controlxia.brain.llm.LlmProgress { text -> trace(text); onProgress(text) }
             val ticker = launch {
                 kotlinx.coroutines.delay(SLOW_NOTICE_MS)
                 while (true) {
                     val s = (System.currentTimeMillis() - start) / 1000
-                    onProgress("${config.model} sigue pensando… $s s")
+                    // Si se está esperando por el límite del proveedor, ese aviso manda.
+                    if (System.currentTimeMillis() - progress.lastReportAt > 3_500) onProgress("${config.model} sigue pensando… $s s")
                     if (s >= 30 && s % 30 < 3) trace("sigue esperando a ${config.type}/${config.model}: $s s")
                     kotlinx.coroutines.delay(3_000)
                 }
             }
             try {
-                call().also { trace("${config.model} respondió en ${(System.currentTimeMillis() - start) / 1000.0} s") }
+                kotlinx.coroutines.withContext(progress) { call() }
+                    .also { trace("${config.model} respondió en ${(System.currentTimeMillis() - start) / 1000.0} s") }
             } finally {
                 ticker.cancel()
             }

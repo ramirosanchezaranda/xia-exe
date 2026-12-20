@@ -293,23 +293,37 @@ class CascadeLiveSession(
 
     private suspend fun complete(messages: List<ChatMessage>, tools: List<ToolSpec>): LlmResponse {
         var first: LlmException? = null
-        for (config in configs()) {
+        val chain = configs().distinctBy { Triple(it.type, it.model, it.baseUrl) }
+        for ((index, config) in chain.withIndex()) {
             val name = config.model.ifBlank { config.type.name }
             channel.trySend(LiveEvent.Working("Pensando con $name…"))
             // Si tarda, el indicador lo dice: así se sabe que no está colgado.
+            val progress = com.controlxia.brain.llm.LlmProgress { text -> log(text); channel.trySend(LiveEvent.Working(text)) }
             val ticker = scope.launch {
                 val startedAt = System.currentTimeMillis()
                 kotlinx.coroutines.delay(SLOW_NOTICE_MS)
                 while (true) {
-                    channel.trySend(LiveEvent.Working("$name sigue pensando… ${(System.currentTimeMillis() - startedAt) / 1000} s"))
+                    if (System.currentTimeMillis() - progress.lastReportAt > 3_500)
+                        channel.trySend(LiveEvent.Working("$name sigue pensando… ${(System.currentTimeMillis() - startedAt) / 1000} s"))
                     kotlinx.coroutines.delay(3_000)
                 }
             }
             try {
-                return providerFactory(config).complete(messages, tools)
+                return kotlinx.coroutines.withContext(progress) { providerFactory(config).complete(messages, tools) }
             } catch (e: LlmException) {
                 log("${config.type}/$name falló: ${e.statusCode ?: "red"} ${e.message.orEmpty().take(300)}")
                 if (first == null) first = e
+                // Último proveedor y límite por minuto: se espera (avisando) y se reintenta una vez.
+                val wait = e.retryAfterMs
+                if (index == chain.lastIndex && e.statusCode == 429 && wait != null && wait <= 45_000L) {
+                    channel.trySend(LiveEvent.Working("Espero ${(wait + 999) / 1000} s por el límite gratis del proveedor…"))
+                    kotlinx.coroutines.delay(wait + 500)
+                    try {
+                        return kotlinx.coroutines.withContext(progress) { providerFactory(config).complete(messages, tools) }
+                    } catch (again: LlmException) {
+                        log("${config.type}/$name volvió a fallar: ${again.statusCode ?: "red"}")
+                    }
+                }
             } finally {
                 ticker.cancel()
             }

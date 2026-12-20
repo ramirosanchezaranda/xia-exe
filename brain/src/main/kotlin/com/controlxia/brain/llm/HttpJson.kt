@@ -39,13 +39,28 @@ object HttpJson {
         url: String,
         headers: Map<String, String>,
         body: JsonObject,
-    ): JsonObject = execute(
-        Request.Builder()
+    ): JsonObject {
+        val text = body.toString()
+        val budgetKey = TokenBudget.key(url, body["model"].stringOrNull)
+        val tokens = TokenBudget.estimate(text.length)
+        val request = Request.Builder()
             .url(url)
             .apply { headers.forEach { (k, v) -> header(k, v) } }
-            .post(body.toString().toRequestBody(JSON_MEDIA))
-            .build(),
-    )
+            .post(text.toRequestBody(JSON_MEDIA))
+            .build()
+        TokenBudget.reserve(budgetKey, tokens)
+        try {
+            return executeOnce(request)
+        } catch (e: LlmException) {
+            val wait = e.retryAfterMs
+            if (e.statusCode != 429) throw e
+            TokenBudget.onRateLimited(budgetKey, e.message.orEmpty(), wait)
+            // Espera corta: se reintenta acá. Larga: decide quien llama (puede haber un respaldo que no espere).
+            if (wait == null || wait > MAX_RETRY_WAIT_MS) throw e
+            TokenBudget.reserve(budgetKey, tokens)
+            return executeOnce(request)
+        }
+    }
 
     /** GET que devuelve JSON (listar modelos, probar conexión). */
     suspend fun get(url: String, headers: Map<String, String> = emptyMap()): JsonObject = execute(

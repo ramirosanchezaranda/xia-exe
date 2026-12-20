@@ -479,7 +479,7 @@ class AssistantController(
         run = { goal, onProgress ->
             // Cada tarea empieza de cero: lo anterior no hace falta y gasta contexto.
             taskAssistant.memory.clear()
-            val reply = taskAssistant.process(goal + ExperienceStore.hint(experiences.similar(goal)), onProgress)
+            val reply = taskAssistant.process(goal + ExperienceStore.hint(experiences.similar(goal)) + TASK_NOTE, onProgress)
             ExperienceStore.stepsWorthKeeping(reply.actions)?.let { experiences.record(goal, it) }
             rememberActions(reply.actions)
             reply.spoken.ifBlank { reply.error.orEmpty() }
@@ -1459,6 +1459,11 @@ class AssistantController(
     }
 
     private companion object {
+        /** Va con cada tarea del modo en vivo: los modelos chicos se rendían sin intentar. */
+        const val TASK_NOTE = "\n\n(Nota de la app) Hacelo vos con las herramientas, paso a paso, aunque sea largo: no " +
+            "respondas que no podés sin haberlo intentado. Si el programa tiene integración (list_integrations / " +
+            "install_integration, por ejemplo blender, excel o word), usala: es mucho más precisa que manejar la pantalla."
+
         /** Por debajo de este pico (de 32.767) no hubo voz cerca del micrófono. */
         private const val QUIET_PEAK = 300
         private const val MIN_VOICE_PEAK = 120

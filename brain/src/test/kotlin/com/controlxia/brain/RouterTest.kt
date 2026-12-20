@@ -154,6 +154,6 @@ class RouterTest {
         val progress = mutableListOf<String>()
         val reply = assistant(p).process("contame algo") { progress += it }
         assertEquals("Ya está", reply.spoken)
-        assertTrue(progress.any { it.contains("esperar 12 s") })
+        assertTrue(progress.any { it.contains("Espero 12 s") }, progress.toString())
     }
 }

@@ -39,7 +39,10 @@ fun liveTaskTools(tasks: TaskBackend, onProgress: (String) -> Unit, onDone: (Str
         val goal = args.str("goal").trim()
         when {
             goal.isEmpty() -> ToolResult("Indicá qué hay que hacer (goal).", isError = true)
-            tasks.start(goal, onProgress, onDone) -> ToolResult("Empecé: $goal. Te aviso cuando termine.")
+            tasks.start(goal, onProgress, onDone) -> ToolResult(
+                "La tarea EMPEZÓ y sigue en segundo plano; TODAVÍA NO terminó: $goal. Decile al usuario solo que " +
+                    "empezaste y que le avisás. No digas que ya está hecha: cuando termine te llega un aviso con el resultado.",
+            )
             else -> ToolResult("Ya hay una tarea en curso: usá steer_task o stop_task.", isError = true)
         }
     },

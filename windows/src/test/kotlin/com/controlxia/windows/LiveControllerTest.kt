@@ -256,7 +256,7 @@ class LiveControllerTest {
         val tasks = FakeTasks(); val h = harness(tasks = tasks); h.controller.start()
         h.session.emit(LiveEvent.ToolCall("c1", "do_task", buildJsonObject { put("goal", "dibujá un reloj escolar") })); settle()
         assertEquals("dibujá un reloj escolar", tasks.goal)
-        assertTrue(h.session.results["c1"]!!.text.startsWith("Empecé"))
+        assertTrue(h.session.results["c1"]!!.text.startsWith("La tarea EMPEZÓ"))
         assertEquals("Abriendo Illustrator…", h.controller.ui.value.status)
         tasks.done("Listo, dibujé el reloj."); settle()
         assertTrue(h.session.textsSent.last().endsWith("La tarea terminó: Listo, dibujé el reloj."))
