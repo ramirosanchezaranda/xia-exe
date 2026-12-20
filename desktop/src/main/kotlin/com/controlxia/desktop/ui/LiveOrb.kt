@@ -94,8 +94,8 @@ internal fun stateColor(state: LiveState): Color = when (state) {
 /** Lo que dice el indicador: lo que hace el agente, o el estado si no hay más detalle. */
 internal fun orbLabel(ui: LiveUi): String = when (ui.state) {
     LiveState.CONNECTING -> "Conectando…"
-    LiveState.LISTENING -> ui.userText.ifBlank { "Te escucho" }
-    LiveState.THINKING -> ui.userText.ifBlank { "Pensando…" }
+    LiveState.LISTENING -> ui.status.ifBlank { ui.userText.ifBlank { "Te escucho" } }
+    LiveState.THINKING -> ui.status.ifBlank { ui.userText.ifBlank { "Pensando…" } }
     LiveState.SPEAKING -> ui.modelText.ifBlank { "Hablando…" }
     LiveState.ACTING -> ui.status.ifBlank { "Haciéndolo…" }
     LiveState.USER_HAS_CONTROL -> "Tu turno: estás usando la PC"

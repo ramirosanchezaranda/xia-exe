@@ -16,9 +16,9 @@ class SpeechSegmenter(
     private val maxUtteranceMs: Int = 20_000,
     private val preRollMs: Int = 300,
     /** Volumen mínimo para contar como voz, aunque el ambiente sea muy silencioso. */
-    private val minLevel: Double = 450.0,
+    private val minLevel: Double = 300.0,
     /** Cuántas veces por encima del ruido de fondo tiene que estar la voz. */
-    private val ratio: Double = 3.0,
+    private val ratio: Double = 2.5,
 ) {
     sealed interface Event {
         data object Started : Event

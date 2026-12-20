@@ -129,6 +129,18 @@ class CascadeLiveTest {
         assertEquals("1", toolMsg.toolCallId)
         assertEquals("Abrí notepad.", toolMsg.content)
         assertTrue(llm.seen[0].first().content.contains("transcripto"))
+        // Mientras tanto el indicador muestra en qué anda: escuchando, transcribiendo y pensando con el modelo.
+        val working = got.filterIsInstance<LiveEvent.Working>().map { it.text }
+        assertTrue("Te escucho…" in working && "Transcribiendo…" in working, working.toString())
+        assertTrue(working.any { it.startsWith("Pensando con llama-3.3-70b-versatile") }, working.toString())
+    }
+
+    @Test
+    fun `a quiet laptop microphone still counts as speech`() {
+        val seg = SpeechSegmenter()
+        val events = feed(seg, quiet(500) + tone(800, amp = 700) + quiet(900))
+        assertIs<SpeechSegmenter.Event.Started>(events.first())
+        assertIs<SpeechSegmenter.Event.Ended>(events.last())
     }
 
     @Test

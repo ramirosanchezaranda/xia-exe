@@ -41,6 +41,11 @@ sealed interface LiveEvent {
     /** El usuario habló encima: hay que cortar el audio que se estaba reproduciendo. */
     data object Interrupted : LiveEvent
     data object TurnComplete : LiveEvent
+    /**
+     * En qué anda el agente cuando todavía no hay nada que decir (ej. "Transcribiendo…", "Pensando con X… 12 s"),
+     * para que el indicador no quede quieto. [listening] = sigue escuchando (ej. "Te escucho…").
+     */
+    data class Working(val text: String, val listening: Boolean = false) : LiveEvent
     data class Usage(val inputTokens: Int, val outputTokens: Int) : LiveEvent
     /** El servidor va a cortar la conexión en [timeLeftMs]: conviene reconectar. */
     data class GoingAway(val timeLeftMs: Long) : LiveEvent

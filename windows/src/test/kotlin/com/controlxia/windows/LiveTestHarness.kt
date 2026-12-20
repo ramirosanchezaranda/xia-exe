@@ -58,6 +58,7 @@ class FakeAudio : LiveAudio {
     var cleared = false
     var captureStopped = false
     val played = mutableListOf<ByteArray>()
+    var reclaims = 0
 
     fun emit(frame: ShortArray) { capture?.invoke(frame) }
     override fun startCapture(onFrame: (ShortArray) -> Unit) { capture = onFrame; captureStopped = false }
@@ -65,6 +66,7 @@ class FakeAudio : LiveAudio {
     override fun play(pcm: ByteArray) { played += pcm }
     override fun clearPlayback() { cleared = true }
     override val isPlaying: Boolean get() = playing
+    override fun reclaim() { reclaims++ }
 }
 
 class Harness(val controller: LiveController, val session: FakeSession, val audio: FakeAudio, val confirmer: LiveConfirmer) {
@@ -107,6 +109,7 @@ fun TestScope.harness(
         tasks = tasks,
         notes = notes,
         foreground = foreground,
+        clock = { testScheduler.currentTime },
     )
     h = Harness(controller, session, audio, confirmer)
     return h

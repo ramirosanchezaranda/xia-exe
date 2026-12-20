@@ -293,4 +293,29 @@ class LiveControllerTest {
         h.session.emit(LiveEvent.ToolCall("c1", "do_task", buildJsonObject { put("goal", "reloj") })); settle()
         h.controller.stop("Listo."); assertTrue(tasks.stopped)
     }
+
+    @Test fun `when the microphone stops sending audio it is taken back and the user is told`() = runTest {
+        val h = harness()
+        h.controller.start()
+        h.audio.emit(ShortArray(512) { 2_000 })
+        settle()
+        assertEquals(0, h.audio.reclaims)
+        repeat(5) { settle() }
+        assertTrue(h.audio.reclaims >= 1)
+        assertTrue(h.controller.ui.value.status.contains("micrófono"), h.controller.ui.value.status)
+        h.controller.stop()
+    }
+
+    @Test fun `progress from the session shows what the agent is doing`() = runTest {
+        val h = harness()
+        h.controller.start()
+        h.session.emit(LiveEvent.Working("Pensando con llama…"))
+        runCurrent()
+        assertEquals(LiveState.THINKING, h.controller.ui.value.state)
+        assertEquals("Pensando con llama…", h.controller.ui.value.status)
+        h.session.emit(LiveEvent.TurnComplete)
+        runCurrent()
+        assertEquals(LiveState.LISTENING, h.controller.ui.value.state)
+        h.controller.stop()
+    }
 }

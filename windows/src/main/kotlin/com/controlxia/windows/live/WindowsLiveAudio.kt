@@ -17,13 +17,16 @@ class WindowsLiveAudio(
 ) : LiveAudio {
     private var previous: AudioSink? = null
     private var startedMic = false
+    private var mine: AudioSink? = null
     @Volatile private var playerFailed = false
 
     @Synchronized
     override fun startCapture(onFrame: (ShortArray) -> Unit) {
         playerFailed = false
         previous = mic.sink
-        mic.sink = AudioSink { frame -> onFrame(frame) }
+        val sink = AudioSink { frame -> onFrame(frame) }
+        mine = sink
+        mic.sink = sink
         if (!mic.isRunning) {
             try {
                 mic.start()
@@ -36,9 +39,24 @@ class WindowsLiveAudio(
     }
 
     @Synchronized
+    override fun reclaim() {
+        val sink = mine ?: return
+        if (mic.sink !== sink) {
+            Log.i("En vivo: el micrófono lo tenía otro consumidor; lo retomo")
+            mic.sink = sink
+        }
+        if (!mic.isRunning) {
+            mic.start()
+            startedMic = true
+        }
+    }
+
+    @Synchronized
     override fun stopCapture() {
-        mic.sink = previous ?: restoreSink()
+        // Siempre se vuelve a la palabra de activación: lo que tenía antes pudo ser una escucha que ya terminó.
+        mic.sink = restoreSink() ?: previous
         previous = null
+        mine = null
         // Si el micrófono estaba apagado (escucha pausada) lo dejamos como estaba.
         if (startedMic) {
             mic.stop()

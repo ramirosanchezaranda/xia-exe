@@ -107,8 +107,12 @@ class CascadeLiveSession(
                 // El usuario habla encima: se corta la voz del agente (y el controlador manda una captura nueva).
                 if (speech?.isActive == true) speech?.cancel()
                 channel.trySend(LiveEvent.Interrupted)
+                if (turn?.isActive != true) channel.trySend(LiveEvent.Working("Te escucho…", listening = true))
             }
-            is SpeechSegmenter.Event.Ended -> scope.launch { onUtterance(e.pcm) }
+            is SpeechSegmenter.Event.Ended -> {
+                log("fin de frase: ${e.pcm.size / 16} ms de audio")
+                scope.launch { onUtterance(e.pcm) }
+            }
             null -> Unit
         }
     }
@@ -141,17 +145,24 @@ class CascadeLiveSession(
 
     private suspend fun onUtterance(pcm: ShortArray) {
         if (pcm.size < MIN_UTTERANCE_SAMPLES) return
+        val busy = turn?.isActive == true
+        if (!busy) channel.trySend(LiveEvent.Working("Transcribiendo…"))
+        val startedAt = System.currentTimeMillis()
         val text = try {
             transcribe(pcm).trim()
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             log("transcripción: ${e.message}")
-            channel.trySend(LiveEvent.ModelTranscript("No pude transcribir lo que dijiste: ${e.message}", true))
+            say("No pude transcribir lo que dijiste: ${e.message}")
+            if (!busy) channel.trySend(LiveEvent.TurnComplete)
             return
         }
-        log("oí «${text.take(160)}» (${pcm.size / 16} ms de audio)")
-        if (text.isEmpty()) return
+        log("oí «${text.take(160)}» (${pcm.size / 16} ms de audio, transcripto en ${(System.currentTimeMillis() - startedAt) / 1000.0} s)")
+        if (text.isEmpty()) {
+            if (!busy) channel.trySend(LiveEvent.Working("No te entendí: repetilo un poco más fuerte", listening = true))
+            return
+        }
         channel.trySend(LiveEvent.UserTranscript(text, true))
         onText(text, fromUser = true)
     }
@@ -282,10 +293,24 @@ class CascadeLiveSession(
     private suspend fun complete(messages: List<ChatMessage>, tools: List<ToolSpec>): LlmResponse {
         var first: LlmException? = null
         for (config in configs()) {
+            val name = config.model.ifBlank { config.type.name }
+            channel.trySend(LiveEvent.Working("Pensando con $name…"))
+            // Si tarda, el indicador lo dice: así se sabe que no está colgado.
+            val ticker = scope.launch {
+                val startedAt = System.currentTimeMillis()
+                kotlinx.coroutines.delay(SLOW_NOTICE_MS)
+                while (true) {
+                    channel.trySend(LiveEvent.Working("$name sigue pensando… ${(System.currentTimeMillis() - startedAt) / 1000} s"))
+                    kotlinx.coroutines.delay(3_000)
+                }
+            }
             try {
                 return providerFactory(config).complete(messages, tools)
             } catch (e: LlmException) {
+                log("${config.type}/$name falló: ${e.statusCode ?: "red"} ${e.message.orEmpty().take(300)}")
                 if (first == null) first = e
+            } finally {
+                ticker.cancel()
             }
         }
         throw first ?: LlmException("Sin proveedores de LLM")
@@ -353,6 +378,7 @@ class CascadeLiveSession(
         private const val RECENT_TURNS = 2
         /** Menos de un cuarto de segundo es un golpe o un ruido, no una frase. */
         private const val MIN_UTTERANCE_SAMPLES = 4_000
+        private const val SLOW_NOTICE_MS = 6_000L
 
         const val CASCADE_NOTE =
             "Lo que dice el usuario te llega ya transcripto, y lo que respondas se lee en voz alta: contestá en una o " +

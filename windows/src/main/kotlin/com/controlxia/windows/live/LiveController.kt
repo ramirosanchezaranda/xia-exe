@@ -56,6 +56,8 @@ interface LiveAudio {
     fun play(pcm: ByteArray)
     fun clearPlayback()
     val isPlaying: Boolean
+    /** Vuelve a tomar el micrófono si otro consumidor se lo quedó (o lo arranca si se apagó). */
+    fun reclaim() {}
 }
 
 /** De dónde salen los cuadros de la pantalla; null si no hay (no se manda la pantalla). */
@@ -101,6 +103,7 @@ class LiveController(
     private val foreground: () -> String? = { null },
     /** Corre antes de cada herramienta ya autorizada (ej. el modo guía): null para seguir, o el motivo para no hacerla. */
     private val beforeAction: suspend (com.controlxia.brain.tools.Tool, com.controlxia.brain.llm.ToolCall) -> String? = { _, _ -> null },
+    private val clock: () -> Long = System::currentTimeMillis,
 ) {
     private val _ui = MutableStateFlow(LiveUi())
     val ui: StateFlow<LiveUi> = _ui.asStateFlow()
@@ -145,6 +148,12 @@ class LiveController(
     private var newTurn = true
     private var micFrames = 0
 
+    // Salud de la sesión: si no llega audio o nada pasa, se ve en pantalla y queda en el registro.
+    @Volatile private var lastMicAt = 0L
+    @Volatile private var peakLevel = 0.0
+    @Volatile private var heardAnything = false
+    private val eventCounts = java.util.concurrent.ConcurrentHashMap<String, Int>()
+
     /** null = arrancó; si no, el mensaje para mostrar o decir. */
     suspend fun start(): String? {
         if (active) return null
@@ -166,6 +175,7 @@ class LiveController(
         gate.reset()
         cancelledIds.clear()
         userBuf.clear(); modelBuf.clear(); newTurn = true; failures = 0; pendingSeconds = 0
+        lastMicAt = clock(); reclaims = 0; peakLevel = 0.0; heardAnything = false; eventCounts.clear(); micFrames = 0
         _ui.value = LiveUi(state = LiveState.CONNECTING, status = "Conectando…", sharingScreen = frames != null)
         val s = sessionFactory(cfg.provider)
         val connectAt = System.currentTimeMillis()
@@ -288,8 +298,11 @@ class LiveController(
 
     private fun onMic(frame: ShortArray) {
         val s = session ?: return
+        lastMicAt = clock()
+        val raw = rms(frame)
+        if (raw > peakLevel) peakLevel = raw
         if (++micFrames % LEVEL_EVERY == 0) {
-            val level = (rms(frame) / 32768.0).toFloat().coerceIn(0f, 1f)
+            val level = (raw / 32768.0 * LEVEL_GAIN).toFloat().coerceIn(0f, 1f)
             _ui.update { it.copy(level = level) }
         }
         val out = when {
@@ -310,7 +323,11 @@ class LiveController(
     // ------------------------------------------------------------------ Eventos del servidor
 
     private suspend fun handle(event: LiveEvent) {
+        event::class.simpleName?.let { name -> eventCounts.merge(name, 1, Int::plus) }
         when (event) {
+            is LiveEvent.Working -> {
+                if (running == null && queued == 0) setState(if (event.listening) LiveState.LISTENING else LiveState.THINKING, event.text)
+            }
             is LiveEvent.AudioOut -> {
                 failures = 0
                 // Mientras se espera una confirmación, el agente no habla: lo que diga no se reproduce.
@@ -325,6 +342,7 @@ class LiveController(
                 sendFrameNow()
             }
             is LiveEvent.UserTranscript -> {
+                heardAnything = true
                 startTurnIfNeeded()
                 if (event.final) {
                     userBuf.setLength(0)
@@ -462,6 +480,8 @@ class LiveController(
                 _ui.update { it.copy(state = LiveState.CONFIRMING, confirmQuestion = question, status = "Esperando tu respuesta") }
             } else {
                 _ui.update {
+                    // Sin pregunta pendiente (ej. al arrancar) no hay nada que limpiar: no se borra el estado de otro.
+                    if (it.confirmQuestion == null && it.state != LiveState.CONFIRMING) return@update it
                     it.copy(
                         confirmQuestion = null,
                         status = "",
@@ -516,10 +536,44 @@ class LiveController(
             }
             val remaining = usage.remainingSeconds(dailyMinutes()).let { if (it == Long.MAX_VALUE) null else it - pendingSeconds }
             _ui.update { it.copy(elapsedSeconds = elapsed, remainingSeconds = remaining) }
+            checkHealth(elapsed)
             if (remaining != null && remaining <= 0) {
                 stop("Llegaste al límite de minutos de hoy.")
                 return
             }
+        }
+    }
+
+    private var reclaims = 0
+
+    /**
+     * Cada segundo: si el micrófono dejó de mandar audio (otro lo tomó o se apagó) se lo recupera; si no hay voz
+     * o no se oye nada, se avisa en pantalla. Cada 10 s deja un resumen en el registro para el informe.
+     */
+    private fun checkHealth(elapsed: Long) {
+        if (!active) return
+        val silentFor = clock() - lastMicAt
+        if (silentFor > MIC_STALL_MS) {
+            if (reclaims < MAX_RECLAIMS) {
+                reclaims++
+                Log.i("En vivo: no llega audio del micrófono hace ${silentFor / 1000} s; lo vuelvo a tomar")
+                runCatching { audio.reclaim() }.onFailure { Log.e("En vivo: no pude retomar el micrófono", it) }
+            }
+            if (_ui.value.state == LiveState.LISTENING) {
+                _ui.update { it.copy(status = "No me llega audio del micrófono. Revisá que esté conectado y permitido en Windows.") }
+            }
+        } else if (elapsed >= QUIET_HINT_S && !heardAnything && _ui.value.state == LiveState.LISTENING && _ui.value.status.isBlank() &&
+            peakLevel < QUIET_LEVEL
+        ) {
+            _ui.update { it.copy(status = "Casi no te oigo: acercate o subí el volumen del micrófono") }
+        }
+        if (elapsed % HEALTH_LOG_EVERY_S == 0L) {
+            val events = eventCounts.entries.sortedBy { it.key }.joinToString { "${it.key} ${it.value}" }.ifBlank { "ninguno" }
+            Log.i(
+                "En vivo: ${elapsed} s · ${_ui.value.state} · micrófono ${micFrames} cuadros, último hace ${silentFor} ms, " +
+                    "volumen máx ${peakLevel.toInt()} · eventos: $events",
+            )
+            peakLevel = 0.0
         }
     }
 
@@ -536,6 +590,14 @@ class LiveController(
     private companion object {
         const val MAX_IDENTICAL_CALLS = 50
         const val LEVEL_EVERY = 3
+        /** El volumen de la voz suele quedar muy abajo del máximo: se amplifica para que el orbe se mueva. */
+        const val LEVEL_GAIN = 6.0
+        const val MIC_STALL_MS = 3_000L
+        const val MAX_RECLAIMS = 3
+        const val QUIET_HINT_S = 20L
+        /** Por debajo de este volumen (de 32.768) en 10 s, no hubo nadie hablando cerca del micrófono. */
+        const val QUIET_LEVEL = 300.0
+        const val HEALTH_LOG_EVERY_S = 10L
         const val AFTER_ACTION_FRAME_MS = 300L
         const val MAX_FRAME_RETRIES = 2
         const val SAVE_USAGE_EVERY_S = 10

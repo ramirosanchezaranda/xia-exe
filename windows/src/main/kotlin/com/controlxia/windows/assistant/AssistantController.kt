@@ -1236,13 +1236,16 @@ class AssistantController(
         onPartial: (String) -> Unit = {},
     ): Heard {
         val engine = stt ?: return Heard("", ShortArray(0))
+        // Con el modo en vivo prendido, el micrófono es suyo.
+        if (live.isActive) return Heard("", ShortArray(0))
         val session = engine.newSession(onPartial)
         mic.sink = session
         return try {
             val text = session.await(silenceTimeoutMs = silenceTimeoutMs)
             Heard(text, session.recordedAudio())
         } finally {
-            mic.sink = wakeSink
+            // Si mientras tanto arrancó el modo en vivo, el micrófono ya es suyo: no se lo saca.
+            if (mic.sink === session) mic.sink = wakeSink
             session.close()
         }
     }
