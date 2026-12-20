@@ -97,6 +97,14 @@ data class OverlayStyle(
     val opacity: Float = 0.92f,
 )
 
+/** Cómo trabaja el agente con la pantalla (ideas de freefall). */
+@Serializable
+enum class AgentMode(val displayName: String) {
+    ACT("Actuar: hace las cosas"),
+    GUIDE("Guía: señala y explica, no toca nada"),
+    DRY_RUN("Prueba: muestra dónde actuaría, sin hacer clic"),
+}
+
 /** Modo en vivo: hablar de corrido con el agente mientras ve la pantalla. */
 @Serializable
 data class LivePreferences(
@@ -113,6 +121,8 @@ data class LivePreferences(
     val dailyMinutes: Int = 60,
     /** Nivel de volumen del micrófono con el que se corta al agente cuando habla (con parlantes). */
     val bargeInLevel: Int = 1_800,
+    /** Un clic por coordenadas tiene que caer cerca de un botón o campo conocido (evita tocar cualquier cosa). */
+    val strictTargets: Boolean = true,
 ) {
     fun modelOrDefault() = model.ifBlank { provider.models.first() }
     fun voiceOrDefault() = voice.ifBlank { provider.voices.first() }
@@ -152,6 +162,8 @@ data class AppSettings(
     val live: LivePreferences = LivePreferences(),
     /** Instrucciones propias que se suman al comportamiento del agente (tono, costumbres, datos). */
     val customInstructions: String = "",
+    /** Actuar, solo guiar o probar sin hacer clic. */
+    val agentMode: AgentMode = AgentMode.ACT,
 ) {
     fun policy(category: ActionCategory): PermissionPolicy =
         permissions[category] ?: category.defaultPolicy

@@ -56,6 +56,7 @@ class DirectRunner(
             val window = WindowManager.active()
             val keys = Shortcuts.keysFor(command.action, window?.process.orEmpty())
             if (keys == null || !allowed(ActionCategory.SCREEN_CONTROL, "")) null
+            else if (command.action == "close_tab" && !allowed(ActionCategory.CLOSE_APPS, "¿Cierro la pestaña?")) "Listo, no la cierro."
             else {
                 window?.let { WindowManager.focus(it) }
                 Shortcuts.press(keys)
@@ -93,7 +94,8 @@ class DirectRunner(
         DirectCommands.ScreenOff -> if (allowed(ActionCategory.LOCK_SCREEN, "¿Apago la pantalla?")) {
             Win32.monitorsOff(); "Listo"
         } else "Listo, no la apago."
-        DirectCommands.LiveMode -> null // lo atiende el controlador
+        // Los atiende el controlador.
+        DirectCommands.LiveMode, DirectCommands.Again, is DirectCommands.RunRoutine, is DirectCommands.SetMode -> null
     }
 
     private suspend fun tapChecked(number: Int): String {

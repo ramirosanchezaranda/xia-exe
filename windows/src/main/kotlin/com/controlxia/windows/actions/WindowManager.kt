@@ -115,6 +115,9 @@ object WindowManager {
                 string("action", "Qué hacer", required = true, enum = listOf("minimize", "maximize", "restore", "close", "snap_left", "snap_right", "fullscreen"))
                 string("name", "Programa o título; vacío = la ventana activa")
             },
+            // Como freefall: cerrar una ventana pregunta (se puede perder lo que no se guardó); acomodarla no.
+            confirm = { if (it.str("action") == "close") "¿Cierro ${it.str("name").ifBlank { "esta ventana" }}?" else "¿Ejecuto window_action?" },
+            categoryOf = { if (it.str("action") == "close") ActionCategory.CLOSE_APPS else ActionCategory.OPEN_APPS },
         ) { args ->
             val name = args.str("name")
             val w = (if (name.isBlank()) active() else find(name))

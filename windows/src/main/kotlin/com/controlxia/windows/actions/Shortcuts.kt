@@ -93,6 +93,13 @@ object Shortcuts {
     /** ¿Office está en castellano? Se asume el idioma de Windows. */
     fun isSpanish(): Boolean = Locale.getDefault().language == "es"
 
+    /** Atajos que cierran una ventana, una pestaña o el programa: piden confirmación como cerrar un programa. */
+    fun isClosing(keys: String): Boolean =
+        keys.lowercase().replace(" ", "").replace("control", "ctrl").split('+').toSet().let { k ->
+            k == setOf("alt", "f4") || k == setOf("ctrl", "w") || k == setOf("ctrl", "f4") ||
+                k == setOf("ctrl", "shift", "w") || k == setOf("ctrl", "q")
+        }
+
     fun press(keys: List<Int>) {
         keys.forEach { robot.keyPress(it) }
         keys.reversed().forEach { robot.keyRelease(it) }
@@ -105,6 +112,8 @@ object Shortcuts {
             ActionCategory.SCREEN_CONTROL,
             schema { string("action", "Acción", required = true, enum = ACTIONS.keys.toList()) },
             progress = { "${ACTIONS[it.str("action")] ?: "Listo"}…" },
+            confirm = { "¿Cierro la pestaña?" },
+            categoryOf = { if (it.str("action") == "close_tab") ActionCategory.CLOSE_APPS else ActionCategory.SCREEN_CONTROL },
         ) { args ->
             val action = args.str("action")
             val window = WindowManager.active()

@@ -259,6 +259,18 @@ class ScreenShooter(
             .minByOrNull { it.width.toLong() * it.height }
     }
 
+    /**
+     * Si hay un botón, campo o enlace con nombre a menos de [radiusPx] píxeles físicos del punto (x,y) de la última
+     * imagen. null si no se conoce ningún elemento (un juego, un lienzo): ahí no se puede juzgar.
+     */
+    suspend fun nearElement(x: Int, y: Int, radiusPx: Int): Boolean? {
+        val shot = last ?: return null
+        val phys = physicalOf(shot.mapping.toScreen(x, y))
+        val named = readElements(fresh = false).filter { it.name.isNotBlank() }
+        if (named.isEmpty()) return null
+        return named.any { Rectangle(it.x - radiusPx, it.y - radiusPx, it.width + 2 * radiusPx, it.height + 2 * radiusPx).contains(phys) }
+    }
+
     /** JPEG ampliado de una zona de la última captura (en sus coordenadas). No cambia [last]. */
     fun zoom(x1: Int, y1: Int, x2: Int, y2: Int): ByteArray {
         val shot = last ?: throw IllegalStateException("Primero sacá una captura")

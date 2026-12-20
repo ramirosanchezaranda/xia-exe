@@ -43,6 +43,11 @@ class ComputerTool(
     /** Punto físico donde está por tocar (para el "pulso" de la pizarra). */
     private val onAct: (physX: Int, physY: Int) -> Unit = { _, _ -> },
     private val settleMs: Long = 400,
+    /**
+     * Solo en vivo: un clic por coordenadas tiene que caer cerca de un botón o campo conocido (como freefall). Evita
+     * que una coordenada mal leída del video toque cualquier cosa. Donde no hay elementos (juegos, lienzos) no aplica.
+     */
+    private val strictTargets: () -> Boolean = { false },
 ) : Tool, DynamicCategory {
 
     private val actions = if (live) ALL_ACTIONS - setOf("screenshot", "zoom") else ALL_ACTIONS
@@ -87,10 +92,11 @@ class ComputerTool(
     override fun categoryFor(args: JsonObject): ActionCategory = when (args.str("action")) {
         "screenshot", "zoom" -> ActionCategory.SCREEN_READ
         "wait" -> ActionCategory.INFO
+        "key" -> if (Shortcuts.isClosing(args.str("keys"))) ActionCategory.CLOSE_APPS else category
         else -> if (targetMark(args)?.let { ScreenControl.isSensitiveLabel(it.name) } == true) ActionCategory.SENSITIVE else category
     }
 
-    override fun confirmationQuestion(args: JsonObject): String = question(categoryFor(args), targetMark(args))
+    override fun confirmationQuestion(args: JsonObject): String = question(categoryFor(args), targetMark(args), args.str("keys"))
 
     /**
      * Lo mismo que [categoryFor], pero mirando UI Automation en este momento: en el modo en
@@ -104,12 +110,13 @@ class ComputerTool(
 
     override suspend fun confirmationQuestionNow(args: JsonObject): String {
         val cat = categoryNow(args)
-        return question(cat, if (cat == ActionCategory.SENSITIVE) targetMark(args) ?: freshTarget(args) else null)
+        return question(cat, if (cat == ActionCategory.SENSITIVE) targetMark(args) ?: freshTarget(args) else null, args.str("keys"))
     }
 
-    private fun question(cat: ActionCategory, mark: ScreenElement?): String = when (cat) {
+    private fun question(cat: ActionCategory, mark: ScreenElement?, keys: String): String = when (cat) {
         ActionCategory.SENSITIVE -> "¿Toco «${mark?.name.orEmpty()}»?"
         ActionCategory.SCREEN_READ -> "¿Miro la pantalla? La captura se envía al LLM."
+        ActionCategory.CLOSE_APPS -> "¿Aprieto $keys? Cierra la ventana o la pestaña."
         else -> "¿Te dejo que maneje el mouse y el teclado para esto?"
     }
 
@@ -157,6 +164,7 @@ class ComputerTool(
                 val p = target(args) ?: return missingTarget()
                 if (p is Target.Missing) return error(p.message)
                 val point = (p as Target.At).point
+                farFromEverything(args)?.let { return error(it) }
                 animator.moveTo(point)
                 act(point)
                 val (button, count) = CLICKS.getValue(action)
@@ -217,6 +225,16 @@ class ComputerTool(
             else -> return error("No conozco la acción «$action».")
         }
         return done(summary, args)
+    }
+
+    /** El motivo para no hacer un clic por coordenadas lejos de todo elemento conocido, o null si se puede. */
+    private suspend fun farFromEverything(args: JsonObject): String? {
+        if (!live || !strictTargets() || args.intOrNull("element") != null) return null
+        val x = args.intOrNull("x") ?: return null
+        val y = args.intOrNull("y") ?: return null
+        if (shooter.nearElement(x, y, NEAR_PX) != false) return null
+        return "No hay ningún botón, campo ni enlace cerca de ($x,$y), así que no hice clic: puede ser una coordenada mal leída. " +
+            "Mirá de nuevo dónde está, usá screen_read y screen_tap por nombre, o decile al usuario qué ves."
     }
 
     private suspend fun drag(args: JsonObject): String? {
@@ -326,6 +344,8 @@ class ComputerTool(
         const val MAX_PATH_POINTS = 200
         const val MAX_TYPE_CHARS = 4_000
         private const val TYPE_CHUNK = 40
+        /** Margen alrededor de cada elemento para aceptar un clic por coordenadas en vivo (píxeles físicos). */
+        const val NEAR_PX = 24
         private val REPEATABLE_ACTIONS = setOf("scroll", "key", "key_down", "key_up", "wait", "move")
         private val PRESSING_ACTIONS = setOf(
             "click", "double_click", "triple_click", "right_click", "middle_click", "mouse_down", "drag",

@@ -96,6 +96,8 @@ class LiveController(
     private val notes: (String) -> String = { "" },
     /** Nombre del programa que está en primer plano; null si no se sabe. */
     private val foreground: () -> String? = { null },
+    /** Corre antes de cada herramienta ya autorizada (ej. el modo guía): null para seguir, o el motivo para no hacerla. */
+    private val beforeAction: suspend (com.controlxia.brain.tools.Tool, com.controlxia.brain.llm.ToolCall) -> String? = { _, _ -> null },
 ) {
     private val _ui = MutableStateFlow(LiveUi())
     val ui: StateFlow<LiveUi> = _ui.asStateFlow()
@@ -111,7 +113,7 @@ class LiveController(
     val gate = ToolGate(
         permissions, confirmer, maxIdenticalCalls = MAX_IDENTICAL_CALLS,
         beforeRun = { tool, call ->
-            if (tool.categoryFor(call.arguments) in UI_CATEGORIES) waitForUser() else null
+            beforeAction(tool, call) ?: if (tool.categoryFor(call.arguments) in UI_CATEGORIES) waitForUser() else null
         },
     )
 

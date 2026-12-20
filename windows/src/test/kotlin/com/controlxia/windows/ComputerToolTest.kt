@@ -54,6 +54,16 @@ class ComputerToolTest {
         val c = computer(); c.shot(); c.run(args("action" to "click", "x" to 500, "y" to 500))
         assertEquals(listOf("move 960,540", "click LEFT 1"), input.log.takeLast(2))
     }
+    @Test fun `live clicks by coordinates must land near a known element`() = runTest {
+        val c = ComputerTool(shooter, input, CursorAnimator(input::move, input::position) { MouseSpeed.INSTANT },
+            { CoordinateMode.NORMALIZED_1000 }, live = true, settleMs = 0, strictTargets = { true })
+        shooter.shoot(CoordinateMode.NORMALIZED_1000, true)
+        val far = c.run(args("action" to "click", "x" to 10, "y" to 990))
+        assertTrue(far.isError); assertTrue(far.text.contains("no hice clic"))
+        assertTrue(input.log.none { it.startsWith("click") })
+        assertFalse(c.run(args("action" to "click", "x" to 500, "y" to 500)).isError)
+        assertTrue(input.log.last().startsWith("click"))
+    }
     @Test fun `click by element uses its center`() = runTest {
         val c = computer(); c.shot(); c.run(args("action" to "click", "element" to 3))
         assertEquals("move 140,115", input.log[input.log.size - 2])

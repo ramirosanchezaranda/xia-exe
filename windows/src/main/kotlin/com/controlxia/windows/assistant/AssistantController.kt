@@ -18,6 +18,15 @@ import com.controlxia.windows.audio.AudioSink
 import com.controlxia.windows.audio.Chime
 import com.controlxia.windows.audio.Microphone
 import com.controlxia.windows.config.AppPaths
+import com.controlxia.windows.config.AgentMode
+import com.controlxia.windows.learn.ExperienceStore
+import com.controlxia.windows.learn.RoutineStore
+import com.controlxia.windows.learn.Routines
+import com.controlxia.windows.learn.routineTools
+import com.controlxia.windows.overlay.MarkShape
+import com.controlxia.brain.agent.ExecutedAction
+import com.controlxia.brain.agent.ToolGate
+import com.controlxia.brain.llm.ToolCall
 import com.controlxia.windows.config.AppSettings
 import com.controlxia.windows.config.HistoryEntry
 import com.controlxia.windows.config.forHistory
@@ -189,8 +198,90 @@ class AssistantController(
     /** «proceso — título» de la ventana activa (para validar las tandas de do_steps). */
     private fun foregroundWindow(): String? = runCatching { WindowManager.active() }.getOrNull()?.let { "${it.process} — ${it.title}" }
 
-    /** Olvida todo lo que el agente anotó de los programas. */
-    fun clearAppNotes() = appNotes.clearAll()
+    /** Olvida todo lo que el agente anotó de los programas y cómo resolvió tareas anteriores. */
+    fun clearAppNotes() {
+        appNotes.clearAll()
+        experiences.clear()
+    }
+
+    /** Cómo se resolvieron tareas parecidas (para no redescubrir el camino). */
+    private val experiences = ExperienceStore(java.io.File(AppPaths.dataDir, "experiences.json"))
+    /** Rutinas guardadas por el usuario; se repiten sin el modelo. */
+    private val routines = RoutineStore(java.io.File(AppPaths.dataDir, "routines"))
+    /** Las acciones repetibles del último pedido que hizo algo (lo que «guardá esto como rutina» guarda). */
+    @Volatile private var lastActions: List<ExecutedAction> = emptyList()
+    /** El último comando directo, para «otra vez» y «un poco más». */
+    @Volatile private var lastDirect: DirectCommands.Command? = null
+
+    private fun rememberActions(actions: List<ExecutedAction>) {
+        if (Routines.replayable(actions).steps.isNotEmpty()) lastActions = actions
+    }
+
+    /** Las herramientas de rutinas; repiten los pasos con [runner] (la tanda del agente que las llama). */
+    private fun routineGroup(runner: StepsTool) = ToolGroup(
+        "rutinas", "guardar lo que se hizo como rutina con nombre, repetirla, listarlas o borrarlas",
+        listOf("rutina", "rutinas"),
+        routineTools(routines, { lastActions }) { r -> runner.runSteps(r.steps, Routines.PAUSE_MS) },
+    )
+
+    /**
+     * Antes de cada acción ya autorizada: el modo guía no la hace y el modo prueba muestra dónde iría.
+     * Devuelve el motivo para no hacerla, o null.
+     */
+    private suspend fun modeCheck(tool: Tool, call: ToolCall): String? {
+        val mode = settings.current.agentMode
+        val refusal = modeRefusal(mode, call.name, tool.categoryFor(call.arguments), tool.progressText(call.arguments).trimEnd('…'))
+            ?: return null
+        if (mode == AgentMode.DRY_RUN) runCatching { previewTarget(call) }
+        return refusal
+    }
+
+    /** En modo prueba: marca en pantalla dónde habría actuado. */
+    private suspend fun previewTarget(call: ToolCall) {
+        val a = call.arguments
+        val number = a["number"]?.toString()?.toIntOrNull()
+        val label = a["label"]?.toString()?.trim('"').orEmpty()
+        val element = when (call.name) {
+            "screen_tap", "screen_type" -> number?.let { toolset.control.elementByNumber(it) }
+                ?: label.takeIf { it.isNotBlank() }?.let { toolset.control.find(it) }
+            ComputerTool.NAME -> a["element"]?.toString()?.toIntOrNull()?.let { n -> toolset.shooter.last?.marks?.firstOrNull { it.number == n } }
+            else -> null
+        }
+        if (element != null) {
+            board.mark("prueba-${element.number}", element.x, element.y, element.width, element.height, MarkShape.BOX, "Acá tocaría", null, seconds = 8)
+            return
+        }
+        val x = a["x"]?.toString()?.toIntOrNull() ?: return
+        val y = a["y"]?.toString()?.toIntOrNull() ?: return
+        toolset.shooter.toPhysical(x, y)?.let { board.point("prueba-punto", it.x, it.y, "Acá tocaría", seconds = 8) }
+    }
+
+    /** Las rutinas pedidas por voz sin el modelo: su propia puerta, con los mismos permisos y preguntas. */
+    private val routineGate: ToolGate by lazy {
+        ToolGate({ settings.current.policy(it) }, confirmer, beforeRun = { tool, call ->
+            val category = tool.categoryFor(call.arguments)
+            val fromPhone = kotlin.coroutines.coroutineContext[RemoteRequest.Key] != null
+            (if (fromPhone) remoteRefusal(category) else null)
+                ?: modeCheck(tool, call)
+                ?: if (category in UI_CATEGORIES) waitForUserToStop() else null
+        })
+    }
+    private val routineSteps: StepsTool by lazy {
+        StepsTool(byName = ::stepByName, gate = { routineGate }, snapshot = { runCatching { toolset.control.read() }.getOrNull() }, foreground = ::foregroundWindow)
+    }
+
+    /** «Hacé la rutina X»: la repite paso por paso, sin el modelo. */
+    private suspend fun runRoutineDirect(name: String): String {
+        val routine = routines.find(name) ?: return "No tengo ninguna rutina «$name». ${com.controlxia.windows.learn.listing(routines)}"
+        routineGate.reset()
+        hooks.start()
+        val result = try {
+            routineSteps.runSteps(routine.steps, Routines.PAUSE_MS)
+        } finally {
+            hooks.stop()
+        }
+        return if (result.isError) "La rutina «${routine.name}» se cortó. ${result.text}" else "Listo, hice la rutina «${routine.name}»."
+    }
 
     /** Enseñar: el agente espera a que el usuario haga él la acción y cuenta qué cambió. */
     private val waitForUser: Tool by lazy {
@@ -276,6 +367,7 @@ class AssistantController(
             val category = tool.categoryFor(call.arguments)
             val fromPhone = kotlin.coroutines.coroutineContext[RemoteRequest.Key] != null
             (if (fromPhone) remoteRefusal(category) else null)
+                ?: modeCheck(tool, call)
                 ?: if (category in UI_CATEGORIES) waitForUserToStop() else null
         },
     )
@@ -308,6 +400,7 @@ class AssistantController(
             toolset.shooter, toolset.input, toolset.animator,
             mode = ::liveCoordinateMode, live = true,
             onAct = { x, y -> board.pulse(x, y) },
+            strictTargets = { settings.current.live.strictTargets },
         )
     }
 
@@ -370,7 +463,7 @@ class AssistantController(
             toolGroups = { toolGroups(steps = taskSteps) },
             screenConfigs = { llm.screenChain() },
             beforeTool = { tool, call ->
-                if (tool.categoryFor(call.arguments) in UI_CATEGORIES) live.waitForUser() else null
+                modeCheck(tool, call) ?: if (tool.categoryFor(call.arguments) in UI_CATEGORIES) live.waitForUser() else null
             },
         )
     }
@@ -380,7 +473,9 @@ class AssistantController(
         run = { goal, onProgress ->
             // Cada tarea empieza de cero: lo anterior no hace falta y gasta contexto.
             taskAssistant.memory.clear()
-            val reply = taskAssistant.process(goal, onProgress)
+            val reply = taskAssistant.process(goal + ExperienceStore.hint(experiences.similar(goal)), onProgress)
+            ExperienceStore.stepsWorthKeeping(reply.actions)?.let { experiences.record(goal, it) }
+            rememberActions(reply.actions)
             reply.spoken.ifBlank { reply.error.orEmpty() }
         },
         steerRunning = { taskAssistant.steer(it) },
@@ -419,6 +514,7 @@ class AssistantController(
         tasks = liveTasks,
         notes = appNotes::read,
         foreground = ::foregroundProcess,
+        beforeAction = { tool, call -> modeCheck(tool, call) },
     )
 
     val liveUi: StateFlow<LiveUi> get() = live.ui
@@ -660,7 +756,8 @@ class AssistantController(
                 "ensename", "explicame", "donde esta", "donde queda", "como se hace", "como hago"),
             boardTools + waitForUser,
         )
-        return toolset.groups(vision, mcp.toolGroups() + integrations + pizarra, steps, programTools = notesTools, basicTools = listOf(readWebPage))
+        val extra = mcp.toolGroups() + integrations + pizarra + listOfNotNull((steps as? StepsTool)?.let(::routineGroup))
+        return toolset.groups(vision, extra, steps, programTools = notesTools, basicTools = listOf(readWebPage))
     }
 
     // ------------------------------------------------------------ Teléfono
@@ -981,7 +1078,7 @@ class AssistantController(
                 // La conversación normal termina acá: el micrófono pasa al modo en vivo.
                 throw CancellationException("Modo en vivo")
             }
-            val answer = runCatching { direct.run(command) }.onFailure { Log.e("Comando directo", it) }.getOrNull()
+            val answer = runCatching { runDirect(command) }.onFailure { Log.e("Comando directo", it) }.getOrNull()
             if (answer != null) {
                 assistant.remember(text, answer)
                 if (settings.current.historyEnabled) {
@@ -1019,14 +1116,32 @@ class AssistantController(
         if (job.isCancelled) throw CancellationException("Pedido cancelado")
     }
 
+    /** Un comando directo, incluidos los que atiende el controlador (rutinas, «otra vez», modos). */
+    private suspend fun runDirect(command: DirectCommands.Command): String? = when (command) {
+        is DirectCommands.RunRoutine -> runRoutineDirect(command.name)
+        DirectCommands.Again -> lastDirect?.let { runDirect(it) } ?: "No tengo nada para repetir."
+        is DirectCommands.SetMode -> {
+            settings.update { it.copy(agentMode = command.mode) }
+            when (command.mode) {
+                AgentMode.ACT -> "Listo, vuelvo a hacer las cosas yo."
+                AgentMode.GUIDE -> "Modo guía: te muestro dónde está cada cosa y lo hacés vos."
+                AgentMode.DRY_RUN -> "Modo prueba: te muestro dónde actuaría, sin hacer clic."
+            }
+        }
+        else -> direct.run(command)
+    }.also { if (it != null && command != DirectCommands.Again && command !is DirectCommands.SetMode) lastDirect = command }
+
     /** Procesa el pedido con el cerebro, lo anota en el historial y dice la respuesta. */
     private suspend fun runRequest(text: String) {
         hooks.start()
         val reply = try {
-            assistant.process(text) { progress -> _ui.update { it.copy(status = progress) } }
+            // Si ya se resolvió algo parecido, el agente lo ve como guía (sin volver a descubrir el camino).
+            assistant.process(text + ExperienceStore.hint(experiences.similar(text))) { progress -> _ui.update { it.copy(status = progress) } }
         } finally {
             hooks.stop()
         }
+        ExperienceStore.stepsWorthKeeping(reply.actions)?.let { experiences.record(text, it) }
+        rememberActions(reply.actions)
         if (settings.current.historyEnabled) {
             history.add(
                 HistoryEntry(
@@ -1202,6 +1317,10 @@ class AssistantController(
             Si te piden que les enseñes ("enseñame", "mostrame cómo", "dónde está"), no lo hagas vos: marcá el control con overlay_mark (con número de paso), explicalo en una frase y llamá wait_for_user. Seguí con el próximo paso cuando vuelva.
             Si no conocés el programa: primero app_notes_read; después screen_read para ver menús y botones; si hace falta, read_web_page con la ayuda oficial. Cuando aprendas dónde está algo o un atajo útil, guardalo con app_notes_save.
             Si el usuario agrega algo mientras trabajás, tenelo en cuenta desde el paso siguiente.
+            Antes de decir que terminaste una tarea en pantalla, comprobá cómo quedó (screen_read o una captura): si no se
+            cumplió, seguí o decí qué faltó. Nunca digas «listo» sin haberlo comprobado.
+            Si te piden guardar lo que hiciste como rutina, usá save_routine; para repetirla, run_routine.
+            ${modePrompt(s.agentMode)}
             ${if (hasVision()) "" else NO_VISION_NOTE}
             Nunca borres archivos ni envíes mensajes o compras sin que el usuario lo haya pedido explícitamente.
 

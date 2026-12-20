@@ -17,6 +17,7 @@ y solo se pueden comparar dentro del mismo benchmark (OSWorld, OSWorld 2.0, Wind
 | **Cua** (MIT/FSL) | Máquinas virtuales y sandboxes para agentes | Probar el agente sin tocar la PC real |
 | **Browser Use**, **Skyvern** | Agentes solo de navegador | Fuera de alcance: ControlXIA maneja todo el escritorio |
 | **Self-Operating Computer** (MIT) | El primero y más simple | Referencia histórica |
+| **freefall** (walidboulanouar/freefall) | «La alternativa open source a Skydive»: agente de voz y pantalla para Mac, con Windows y Linux en preview. Cualquier modelo, modo en vivo con Gemini Live u OpenAI Realtime | Es el más parecido a lo que el usuario pidió: mismo producto, otras plataformas |
 
 ## Lo que ControlXIA ya hace igual que ellos
 
@@ -36,6 +37,23 @@ y solo se pueden comparar dentro del mismo benchmark (OSWorld, OSWorld 2.0, Wind
    checks each save and stops on a mismatch»). → **E3: rutinas** («guardá eso como rutina X», «hacé la rutina X»).
 4. **Verificar antes de decir «listo»** (la reflexión de Agent S). Hoy el agente puede dar por terminada una tarea sin
    mirar cómo quedó la pantalla. → **E4**.
+
+## Lo que tomamos de freefall
+
+freefall (Python para el cerebro, Swift para la app de Mac) llegó a casi lo mismo que ControlXIA por otro camino:
+Esc dos veces corta todo, mouse o teclado del usuario pausan al agente, comandos al instante sin modelo, puerta de
+seguridad común, modo en vivo con herramientas. Tomamos las **ideas** (no código: otro lenguaje y no revisamos su
+licencia) que todavía no teníamos:
+
+- **«Otra vez» / «un poco más»** repiten el último comando directo sin llamar al modelo.
+- **Cerrar pregunta**: cerrar una ventana, una pestaña o un programa (también con Alt+F4 o Ctrl+W) pide confirmación.
+- **Modo guía**: señala y explica, no toca nada. **Modo prueba**: muestra dónde actuaría y no hace clic.
+- **En vivo, clics por coordenadas solo cerca de algo conocido**: si hay botones y campos en la ventana y la
+  coordenada no cae cerca de ninguno, no se hace el clic (una coordenada mal leída del video no toca cualquier cosa).
+
+Lo que freefall tiene y dejamos para más adelante: modelo de decisión aparte («¿esto es para mí?, ¿terminó?, ¿es
+riesgoso?»), mandar solo los cuadros que cambiaron, acciones que corren mientras el modelo todavía escribe el plan,
+modo «en segundo plano» que no mueve el puntero, y servidor MCP para que otros agentes usen ControlXIA.
 
 ## Lo que queda para después (no entra en la Fase E)
 

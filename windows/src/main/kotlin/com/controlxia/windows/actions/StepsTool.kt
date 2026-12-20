@@ -66,7 +66,14 @@ class StepsTool(
             ?: return error("Falta steps: una lista de pasos.")
         if (steps.isEmpty()) return error("steps está vacío.")
         if (steps.size > MAX_STEPS) return error("Son demasiados pasos (${steps.size}); el máximo es $MAX_STEPS. Dividilos en dos llamadas.")
+        return runSteps(steps)
+    }
 
+    /**
+     * Corre [steps] (cada uno con `tool` y sus campos) con las mismas reglas que una tanda. Las rutinas guardadas
+     * lo usan con [pauseMs] entre pasos, porque al repetirse no hay modelo que espere a que el programa responda.
+     */
+    suspend fun runSteps(steps: List<JsonObject?>, pauseMs: Long = 0): ToolResult {
         // Se valida todo antes de tocar nada: una tanda a medias es peor que ninguna.
         for ((i, step) in steps.withIndex()) {
             val name = step?.str("tool").orEmpty()
@@ -105,6 +112,7 @@ class StepsTool(
                 return error("Paso ${i + 1} (${label(step)}) falló: ${outcome.result.text}.$hecho No hice los pasos siguientes.")
             }
             done += "${i + 1}) ${label(step)}"
+            if (pauseMs > 0 && i < steps.lastIndex) delay(pauseMs)
             if (name in CHANGES_WINDOW) expected = runCatching { foreground() }.getOrNull()
         }
         val after = runCatching { snapshot() }.getOrNull()

@@ -74,10 +74,13 @@ fun tool(
     speakDirectly: Boolean = false,
     confirm: (JsonObject) -> String = { "¿Ejecuto $name?" },
     progress: (JsonObject) -> String = { "Trabajando…" },
+    /** Categoría según los argumentos (ej. «cerrar» pregunta aunque minimizar no); null = siempre [category]. */
+    categoryOf: ((JsonObject) -> ActionCategory)? = null,
     run: suspend (JsonObject) -> ToolResult,
 ): Tool = object : Tool {
     override val spec = ToolSpec(name, description, parameters)
     override val category = category
+    override fun categoryFor(args: JsonObject) = categoryOf?.invoke(args) ?: category
     override val speakDirectly = speakDirectly
     override fun confirmationQuestion(args: JsonObject) = confirm(args)
     override fun progressText(args: JsonObject) = progress(args)

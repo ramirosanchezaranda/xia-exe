@@ -1,6 +1,7 @@
 package com.controlxia.windows.assistant
 
 import com.controlxia.brain.tools.normalizeText
+import com.controlxia.windows.config.AgentMode
 
 /**
  * Pedidos que la PC resuelve sola, sin el modelo, como en la app del
@@ -31,6 +32,12 @@ object DirectCommands {
     data object ScreenOff : Command
     /** Prende o apaga el modo en vivo; lo atiende el controlador, no el [DirectRunner]. */
     data object LiveMode : Command
+    /** Repite una rutina guardada sin el modelo; la atiende el controlador. */
+    data class RunRoutine(val name: String) : Command
+    /** «Otra vez», «un poco más»: repite el último comando directo (como freefall); lo atiende el controlador. */
+    data object Again : Command
+    /** Cambia el modo de trabajo (actuar, guía o prueba); lo atiende el controlador. */
+    data class SetMode(val mode: AgentMode) : Command
 
     fun parse(text: String, agentName: String = "", numbersVisible: Boolean = false): Command? {
         val n = clean(text, agentName)
@@ -92,6 +99,14 @@ object DirectCommands {
     )
 
     private val RULES: List<Pair<Regex, (MatchResult, String) -> Command?>> = buildList {
+        // Rutinas (antes que «ejecutá…», que abriría un programa)
+        add(Regex("(?:(?:hace|haceme|corre|ejecuta|repeti|lanza|arranca|inicia)(?: la)? )?rutina (?:de |del |de la )?(.+)") to { m, _ -> RunRoutine(m.groupValues[1].trim()) })
+        // Repetir lo último
+        add(Regex("otra vez|de nuevo|una vez mas|repeti(?:lo)?|hacelo (?:otra vez|de nuevo)|(?:un poco |un poquito )?mas") to { _, _ -> Again })
+        // Modos de trabajo
+        add(Regex("(?:(?:activa|pone|pasa a|entra en|usa)(?: el)? )?modo (guia|prueba|ensayo|normal)|sali del modo (?:guia|prueba|ensayo)") to { m, _ ->
+            SetMode(when (m.groupValues[1]) { "guia" -> AgentMode.GUIDE; "prueba", "ensayo" -> AgentMode.DRY_RUN; else -> AgentMode.ACT })
+        })
         // Volumen
         add(Regex("(?:subi|subir|subile|subime|sube|aumenta|mas)(?: el)? (?:volumen|sonido)(?: un poco)?$PCT") to { m, _ -> Volume(if (m.groupValues[1].isEmpty()) "up" else "set", m.groupValues[1].toIntOrNull()) })
         add(Regex("(?:baja|bajar|bajale|bajame|disminui|reduci|menos)(?: el)? (?:volumen|sonido)(?: un poco)?$PCT") to { m, _ -> Volume(if (m.groupValues[1].isEmpty()) "down" else "set", m.groupValues[1].toIntOrNull()) })

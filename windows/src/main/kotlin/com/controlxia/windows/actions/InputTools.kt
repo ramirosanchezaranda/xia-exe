@@ -35,7 +35,8 @@ class InputTools(private val input: InputDriver) {
             "Presiona una tecla o combinación, ej: enter, esc, ctrl+s, alt+tab, win+d, ctrl+shift+esc.",
             ActionCategory.INPUT_CONTROL,
             schema { string("keys", "Combinación separada por +", required = true) },
-            confirm = { "¿Te dejo que maneje el mouse y el teclado para esto?" },
+            confirm = { if (Shortcuts.isClosing(it.str("keys"))) "¿Aprieto ${it.str("keys")}? Cierra la ventana o la pestaña." else "¿Te dejo que maneje el mouse y el teclado para esto?" },
+            categoryOf = { if (Shortcuts.isClosing(it.str("keys"))) ActionCategory.CLOSE_APPS else ActionCategory.INPUT_CONTROL },
         ) { args ->
             val codes = parseKeys(args.str("keys"))
                 ?: return@tool ToolResult("No reconozco la combinación ${args.str("keys")}", isError = true)

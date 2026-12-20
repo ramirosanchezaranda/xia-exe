@@ -2,8 +2,8 @@
 
 > Para quien implemente: tarea por tarea, con prueba primero. Pasos con `- [ ]`.
 
-**Objetivo:** sumar a ControlXIA cuatro ideas probadas en UFO², Agent S y OpenAdapt: validar las tandas, recordar
-experiencias, repetir rutinas sin modelo y verificar antes de decir «listo».
+**Objetivo:** sumar a ControlXIA ideas probadas en UFO², Agent S, OpenAdapt y freefall: validar las tandas, recordar
+experiencias, repetir rutinas sin modelo, verificar antes de decir «listo», y lo de freefall (E5–E8).
 
 **Investigación:** `docs/research/2026-12-20-agentes-open-source.md`.
 
@@ -17,6 +17,8 @@ preguntas de lo delicado); textos para el usuario en español rioplatense.
 - Una rutina no guarda capturas, texto de pantallas ni resultados: solo las acciones y sus argumentos.
 - Si la ventana cambia en medio de una tanda, los pasos que usan **números** de elementos no se hacen.
 - Un nombre de rutina con barras o puntos no puede escribir fuera de su carpeta.
+- En modo guía o prueba, mirar la pantalla (screen_read, capturas) y la pizarra siguen andando.
+- Un juego o un lienzo sin botones no puede quedar sin clics en vivo por la regla de «cerca de un elemento».
 
 ---
 
@@ -33,7 +35,7 @@ preguntas de lo delicado); textos para el usuario en español rioplatense.
 
 ### E2: memoria de experiencias
 
-**Archivos:** nuevo `windows/.../learn/Experiences.kt`, `AssistantController.kt`, test `ExperiencesTest.kt`.
+**Archivos:** nuevo `windows/.../learn/Experiences.kt`, `AssistantController.kt`, test `LearnTest.kt`.
 
 - [x] `ExperienceStore(file, max = 200)`: `record(goal, app, steps: List<String>)`, `similar(goal, k = 2)` por
       coincidencia de palabras (sin tildes ni palabras vacías, mínimo 0,34), `clear()`.
@@ -43,24 +45,40 @@ preguntas de lo delicado); textos para el usuario en español rioplatense.
 
 ### E3: rutinas que se repiten sin modelo (al estilo OpenAdapt)
 
-**Archivos:** nuevo `windows/.../learn/Routines.kt`, `DirectCommands.kt`, `DirectRunner.kt`,
-`AssistantController.kt`, tests `RoutinesTest.kt` y `DirectCommandsTest.kt`.
+**Archivos:** nuevo `windows/.../learn/Routines.kt`, `StepsTool.kt` (`runSteps`), `DirectCommands.kt`,
+`DirectRunner.kt`, `AssistantController.kt`, test `LearnTest.kt`.
 
 - [x] `Routines.replayable(actions)`: se quedan las acciones hechas (`DONE`) de herramientas repetibles
       (`open_app`, `switch_to_window`, `window_action`, `app_command`, `press_keys`, `type_text`, `screen_tap` y
-      `screen_type` **por nombre**, `computer` solo `key`/`type`/`scroll`/`wait`, y `do_steps` si todos sus pasos lo
+      `screen_type` **por nombre** (un toque por número se guarda con el nombre que dijo el resultado, «Toqué «Guardar»»), `computer` solo `key`/`type`/`scroll`/`wait`, y `do_steps` si todos sus pasos lo
       son). Las de coordenadas o números se descartan: no sirven en otra ventana.
 - [x] `RoutineStore(dir)`: un JSON por rutina con nombre saneado; `save`, `find` (por nombre sin tildes),
       `list`, `delete`.
-- [x] `RoutineRunner(byName, gate, foreground)`: corre cada paso por la `ToolGate` (lo delicado vuelve a
-      preguntar), espera un poco entre pasos y **frena en el primero que falla** diciendo dónde.
+- [x] Se repite con `StepsTool.runSteps(steps, pauseMs = 400)`: cada paso por la `ToolGate` (lo delicado vuelve a
+      preguntar), una pausa entre pasos, la misma validación de ventana y **frena en el primero que falla**.
 - [x] Herramientas `save_routine` (guarda lo que se hizo en el pedido anterior), `run_routine`, `list_routines`,
       `delete_routine`.
 - [x] Comando directo «hacé la rutina X» / «rutina X»: corre sin llamar al modelo.
 
 ### E4: verificar antes de decir «listo»
 
-**Archivos:** `AssistantController.kt` (prompt del sistema), test en `WindowsLogicTest.kt` o el de prompts.
+**Archivos:** `AssistantController.kt` (prompt del sistema).
 
 - [x] Regla del prompt: antes de dar por terminada una tarea en pantalla, mirar cómo quedó (captura o lista de
       elementos) y, si no se cumplió, seguir o decir qué faltó.
+
+### E5–E8: lo que tomamos de freefall
+
+**Archivos:** `DirectCommands.kt`, `DirectRunner.kt`, nuevo `assistant/AgentModes.kt`, `AppSettings.kt`
+(`AgentMode`, `LivePreferences.strictTargets`), `Tool.kt` (`tool(categoryOf = …)`), `WindowManager.kt`,
+`Shortcuts.kt`, `InputTools.kt`, `ComputerTool.kt`, `ScreenShots.kt` (`nearElement`), `LiveController.kt`
+(`beforeAction`), `LiveSection.kt`, tests `LearnTest.kt` y `ComputerToolTest.kt`.
+
+- [x] E5: «otra vez», «de nuevo», «un poco más» repiten el último comando directo (`DirectCommands.Again`).
+- [x] E6: cerrar pregunta: `window_action close`, `app_command close_tab`, `press_keys`/`computer key` con Alt+F4,
+      Ctrl+W, Ctrl+F4, Ctrl+Shift+W o Ctrl+Q pasan a `CLOSE_APPS` (pregunta por defecto); «cerrá la pestaña» directo también.
+- [x] E7: `AgentMode` ACT / GUIDE / DRY_RUN en Configuración y por voz («modo guía», «modo prueba», «modo normal»).
+      Guía y prueba no hacen lo que cambia algo en la PC; prueba marca en pantalla dónde habría tocado. Se aplica en
+      el modo normal, en las tareas del modo en vivo, en el modo en vivo y en las rutinas.
+- [x] E8: en vivo, un clic por coordenadas a más de 24 px de todo botón, campo o enlace conocido no se hace (si la
+      ventana no tiene ninguno, como un juego, sí). Se apaga en Configuración → «Clics solo cerca de botones».

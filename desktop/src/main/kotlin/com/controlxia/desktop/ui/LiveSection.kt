@@ -28,6 +28,7 @@ import androidx.compose.ui.unit.dp
 import com.controlxia.brain.live.LiveProvider
 import com.controlxia.windows.actions.MouseSpeed
 import com.controlxia.windows.config.OverlayStyle
+import com.controlxia.windows.config.AgentMode
 import com.controlxia.windows.config.SecretStore
 import com.controlxia.windows.overlay.parseHexColor
 
@@ -93,6 +94,20 @@ fun LiveSection(app: AppContext) {
         "Sin esto el agente no ve lo que hacés ni puede manejar el mouse con precisión. El indicador avisa cuándo se comparte.",
         live.sendScreen,
     ) { v -> app.settings.update { it.copy(live = it.live.copy(sendScreen = v)) } }
+    SwitchRow(
+        "Clics solo cerca de botones",
+        "En vivo, un clic por coordenadas tiene que caer cerca de un botón, campo o enlace. Evita que una coordenada mal leída toque cualquier cosa. En juegos y dibujos no aplica.",
+        live.strictTargets,
+    ) { v -> app.settings.update { it.copy(live = it.live.copy(strictTargets = v)) } }
+    VSpace()
+    Dropdown(
+        label = "Cómo trabaja el agente",
+        options = AgentMode.values().toList(),
+        selected = s.agentMode,
+        display = { it.displayName },
+        onSelect = { v -> app.settings.update { it.copy(agentMode = v) } },
+    )
+    Hint("También por voz: «modo guía», «modo prueba» y «modo normal».")
     VSpace()
     Dropdown(
         label = "Velocidad del mouse",
@@ -157,7 +172,7 @@ private fun ForgetNotesButton(app: AppContext) {
             TextButton(onClick = { app.controller.clearAppNotes(); confirming = false; done = true }) { Text("Sí, borrar") }
             TextButton(onClick = { confirming = false }) { Text(Texts.NO) }
         } else {
-            OutlinedButton(onClick = { confirming = true; done = false }) { Text("Borrar lo aprendido de los programas") }
+            OutlinedButton(onClick = { confirming = true; done = false }) { Text("Borrar lo aprendido (programas y tareas)") }
             if (done) Text("  Listo", style = MaterialTheme.typography.bodySmall, color = Green)
         }
     }
