@@ -122,6 +122,9 @@ fun LiveSection(app: AppContext) {
         onSelect = { v -> app.settings.update { it.copy(agentMode = v) } },
     )
     Hint("También por voz: «modo guía», «modo prueba» y «modo normal».")
+    if (s.agentMode != AgentMode.ACT) {
+        Hint("Ojo: en este modo el agente no hace las acciones (no abre ni toca nada). Para que actúe, elegí la primera opción o decí «modo normal».", Warn)
+    }
     VSpace()
     Dropdown(
         label = "Velocidad del mouse",

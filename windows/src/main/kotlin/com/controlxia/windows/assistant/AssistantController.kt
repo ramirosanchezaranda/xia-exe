@@ -176,7 +176,7 @@ class AssistantController(
     private val sapi = SapiTextToSpeech(shell)
     private val tts: TextToSpeech = sapi
     private val ttsMutex = Mutex()
-    private val mic = Microphone()
+    private val mic = Microphone(device = { settings.current.stt.micDevice }, gain = { settings.current.stt.micGain })
     private val hotkey = GlobalHotkey { activate() }
     val timers = TimerService(scope)
     /** Lo que el agente dibuja sobre la pantalla: tarjetas, marcas, flechas y destellos. */
@@ -1034,6 +1034,8 @@ class AssistantController(
             "Asistente: fase ${ui.phase} · tarea en marcha ${ui.taskRunning} · estado «${ui.status}»",
             "Micrófono y activación: ${ui.wakeStatus.ifBlank { "-" }} · voz lista ${ui.voiceInputReady}",
             "Transcripción: ${ui.transcriberStatus.ifBlank { "-" }}",
+            "Micrófono: ${if (mic.isRunning) "abierto «${mic.openedDevice}»" else "cerrado"} · ganancia ×${"%.1f".format(settings.current.stt.micGain)} · " +
+                "pico reciente ${mic.rawPeak} · disponibles: ${micDevices().joinToString().ifBlank { "-" }}",
             "En vivo: ${l.state}" + (if (l.status.isNotBlank()) " · «${l.status}»" else "") +
                 (if (l.lastAction.isNotBlank()) " · última acción ${if (l.lastActionOk) "ok" else "FALLÓ"}: ${l.lastAction}" else ""),
         )
@@ -1043,6 +1045,40 @@ class AssistantController(
             status = status,
             log = Diagnostics.tail(lines = lines),
         )
+    }
+
+    /** Los micrófonos que se pueden elegir. */
+    fun micDevices(): List<String> = Microphone.devices()
+
+    /** Volumen del micrófono ahora (0 a 1, ya amplificado); null si está cerrado. */
+    fun micLevel(): Float? = if (mic.isRunning) mic.level else null
+
+    /** Elige otro micrófono y lo reabre en el momento. */
+    fun setMicDevice(name: String) {
+        settings.update { it.copy(stt = it.stt.copy(micDevice = name)) }
+        scope.launch(kotlinx.coroutines.Dispatchers.IO) {
+            runCatching { mic.restart() }.onFailure { Log.e("Micrófono: no pude cambiarlo", it) }
+        }
+    }
+
+    /**
+     * Escucha 3 segundos mientras el usuario habla y ajusta la ganancia para que la voz llegue con buen volumen.
+     * Devuelve qué hizo, para mostrarlo.
+     */
+    suspend fun calibrateMic(): String {
+        if (!mic.isRunning) return "El micrófono está cerrado (¿la escucha está pausada?)."
+        mic.resetPeak()
+        delay(CALIBRATE_MS)
+        val peak = mic.rawPeak
+        Log.i("Micrófono: calibración, pico $peak en «${mic.openedDevice}»")
+        if (peak < MIN_VOICE_PEAK) {
+            return "Casi no llega sonido por «${mic.openedDevice}» (pico $peak). Probá otro micrófono de la lista, " +
+                "o revisá en Windows: Configuración → Sistema → Sonido → Entrada (que sea el correcto y con volumen), y " +
+                "Privacidad → Micrófono → permitir a las aplicaciones de escritorio."
+        }
+        val gain = Microphone.gainFor(peak)
+        settings.update { it.copy(stt = it.stt.copy(micGain = gain)) }
+        return "Listo: ganancia ×${"%.1f".format(gain)} (tu voz llegó con pico $peak)."
     }
 
     /** Un aviso en la bandeja del sistema. */
@@ -1094,8 +1130,14 @@ class AssistantController(
                 Log.i("Voz: Vosk oyó «${heard.text.take(120)}» (${heard.audio.size / 16} ms de audio, ${(System.currentTimeMillis() - heardAt) / 1000.0} s)")
                 val text = if (heard.text.isBlank()) "" else refine(heard)
                 if (text.isBlank()) {
-                    Log.i("Voz: no se entendió nada")
-                    _ui.update { it.copy(transcript = "", status = if (first) "No te escuché" else "") }
+                    val quiet = heard.audio.isNotEmpty() && heard.audio.maxOf { kotlin.math.abs(it.toInt()) } < QUIET_PEAK
+                    Log.i("Voz: no se entendió nada" + if (quiet) " (casi no llega sonido del micrófono)" else "")
+                    val status = when {
+                        quiet -> "No me llega tu voz: elegí el micrófono o subí la ganancia en Configuración → Voz"
+                        first -> "No te escuché"
+                        else -> ""
+                    }
+                    _ui.update { it.copy(transcript = "", status = status) }
                     break
                 }
                 if (!first && isClosingPhrase(text)) {
@@ -1417,6 +1459,10 @@ class AssistantController(
     }
 
     private companion object {
+        /** Por debajo de este pico (de 32.767) no hubo voz cerca del micrófono. */
+        private const val QUIET_PEAK = 300
+        private const val MIN_VOICE_PEAK = 120
+        private const val CALIBRATE_MS = 3_000L
         const val NO_VISION_NOTE = "No ves la pantalla: usá screen_read y screen_tap. Si te piden dibujar, jugar o tocar algo sin " +
             "nombre, explicá que hace falta un modelo con visión en Configuración → Cerebro → Modelo para controlar la pantalla."
         const val BOARD_PRUNE_MS = 500L

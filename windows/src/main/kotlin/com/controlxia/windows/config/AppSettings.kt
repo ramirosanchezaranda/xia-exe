@@ -71,6 +71,10 @@ data class SttPreferences(
     val cloudBaseUrl: String = "https://api.groq.com/openai/v1",
     val cloudModel: String = "whisper-large-v3-turbo",
     val localModel: WhisperModel = WhisperModel.SMALL,
+    /** Nombre del micrófono; vacío = el predeterminado de Windows. */
+    val micDevice: String = "",
+    /** Cuánto se amplifica el micrófono (1 = nada, hasta 30). */
+    val micGain: Float = 1f,
 )
 
 @Serializable

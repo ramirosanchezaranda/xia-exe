@@ -568,7 +568,7 @@ class LiveController(
         } else if (elapsed >= QUIET_HINT_S && !heardAnything && _ui.value.state == LiveState.LISTENING && _ui.value.status.isBlank() &&
             peakLevel < QUIET_LEVEL
         ) {
-            _ui.update { it.copy(status = "Casi no te oigo: acercate o subí el volumen del micrófono") }
+            _ui.update { it.copy(status = "Casi no te oigo: elegí el micrófono o subí la ganancia en Configuración → Voz") }
         }
         if (elapsed % HEALTH_LOG_EVERY_S == 0L) {
             val events = eventCounts.entries.sortedBy { it.key }.joinToString { "${it.key} ${it.value}" }.ifBlank { "ninguno" }

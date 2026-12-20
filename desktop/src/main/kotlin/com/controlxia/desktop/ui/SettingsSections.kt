@@ -37,6 +37,13 @@ import com.controlxia.windows.voice.PorcupineWakeWord
 import com.controlxia.windows.voice.VoiceInfo
 import com.controlxia.windows.voice.VoskModels
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.shape.RoundedCornerShape
 import java.awt.Desktop
 import java.net.URI
 import java.time.Instant
@@ -394,6 +401,8 @@ fun VoiceSection(app: AppContext) {
     fun updateVoice(transform: (com.controlxia.windows.config.VoicePreferences) -> com.controlxia.windows.config.VoicePreferences) =
         app.settings.update { it.copy(voice = transform(it.voice)) }
 
+    MicrophoneEditor(app)
+
     TranscriberEditor(app)
 
     SectionLabel("Voz de Windows")
@@ -420,6 +429,64 @@ fun VoiceSection(app: AppContext) {
     LabeledSlider("Volumen", s.voice.volume, 0..100, valueLabel = { "$it %" }) { v -> updateVoice { it.copy(volume = v) } }
     Button(onClick = { scope.launch { app.controller.testVoice() } }, modifier = Modifier.padding(top = 8.dp)) {
         Text("Probar voz")
+    }
+}
+
+/** Qué micrófono se usa, cuánto se amplifica y un medidor para ver que llega la voz. */
+@Composable
+fun MicrophoneEditor(app: AppContext) {
+    val s by app.settings.state.collectAsState()
+    val scope = rememberCoroutineScope()
+    var devices by remember { mutableStateOf<List<String>>(emptyList()) }
+    var level by remember { mutableStateOf<Float?>(null) }
+    var calibrating by remember { mutableStateOf(false) }
+    var result by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(Unit) { devices = withContext(Dispatchers.IO) { app.controller.micDevices() } }
+    LaunchedEffect(Unit) {
+        while (true) {
+            level = app.controller.micLevel()
+            delay(70)
+        }
+    }
+
+    SectionLabel("Micrófono")
+    Hint("Hablá y fijate que la barra se mueva bien. Si casi no se mueve, probá otro micrófono o subí la ganancia.")
+    VSpace()
+    Dropdown(
+        label = "Micrófono",
+        options = listOf("") + devices,
+        selected = s.stt.micDevice.takeIf { it in devices }.orEmpty(),
+        display = { it.ifBlank { "Predeterminado de Windows" } },
+        onSelect = { app.controller.setMicDevice(it) },
+    )
+    MicMeter(level)
+    LabeledSlider("Ganancia", s.stt.micGain.toInt().coerceIn(1, 30), 1..30, valueLabel = { "×$it" }) { v ->
+        app.settings.update { it.copy(stt = it.stt.copy(micGain = v.toFloat())) }
+    }
+    OutlinedButton(enabled = !calibrating && level != null, onClick = {
+        calibrating = true
+        result = "Hablá normal durante 3 segundos…"
+        scope.launch {
+            result = app.controller.calibrateMic()
+            calibrating = false
+        }
+    }) { Text(if (calibrating) "Escuchando…" else "Ajustar automáticamente") }
+    result?.let { Hint(it, if (it.startsWith("Listo")) Green else Warn) }
+}
+
+/** La barra de volumen: verde cuando llega voz, gris cuando es solo ruido de fondo. */
+@Composable
+private fun MicMeter(level: Float?) {
+    // El volumen de la voz queda muy abajo del máximo: se muestra en escala que se lea.
+    val shown by androidx.compose.animation.core.animateFloatAsState(((level ?: 0f) * 8f).coerceIn(0f, 1f), Motion.lively())
+    Column(Modifier.fillMaxWidth().padding(top = 10.dp)) {
+        Box(Modifier.fillMaxWidth().height(8.dp).background(Raised2, RoundedCornerShape(4.dp))) {
+            Box(
+                Modifier.fillMaxWidth(shown).height(8.dp)
+                    .background(if (shown > 0.12f) Green else Muted, RoundedCornerShape(4.dp)),
+            )
+        }
+        Hint(if (level == null) "El micrófono está cerrado (¿la escucha está pausada?)." else if (shown > 0.12f) "Te escucho bien." else "Silencio o muy bajo.")
     }
 }
 
