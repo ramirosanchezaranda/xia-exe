@@ -52,6 +52,38 @@ class McpAndPhoneTest {
     }
 
     @Test
+    fun `las integraciones de diseno usan servidores verificados`() {
+        mapOf(
+            "framer" to "https://mcp.framer.com/mcp",
+            "spline" to "https://mcp.spline.design/mcp",
+            "canva" to "https://mcp.canva.com/mcp",
+            "figma_cloud" to "https://mcp.figma.com/mcp",
+            "miro" to "https://mcp.miro.com/",
+        ).forEach { (id, url) ->
+            val e = McpCatalog.byId(id)!!
+            assertEquals(listOf("npx", "-y", "mcp-remote", url), e.command, id)
+            assertTrue(e.signIn && e.setupNote.contains("navegador"), id)
+        }
+        assertEquals(listOf("npx", "-y", "@sunkimkk/pinterest-mcp"), McpCatalog.byId("pinterest")!!.command)
+        assertEquals("UNSPLASH_ACCESS_KEY", McpCatalog.byId("unsplash")!!.env.single().name)
+    }
+
+    @Test
+    fun `recomendadas son las de esta PC que no piden nada`() {
+        val all = McpCatalog.entries.map { it.id }.toSet()
+        val alwaysOn = McpCatalog.entries.filter { it.detectApps.isEmpty() }.map { it.id }.toSet()
+        // Sin programas instalados: solo las que sirven siempre, sin cuenta, sin token y no avanzadas.
+        val base = McpCatalog.recommended(alwaysOn, emptySet()).map { it.id }
+        assertTrue("pinterest" in base && "browser" in base && "files" in base, base.toString())
+        assertTrue(base.none { it in setOf("terminal", "windows", "unsplash", "figma_cloud", "framer", "spline") }, base.toString())
+        // Con Spline y Blender instalados entran sus integraciones; lo ya agregado no se repite.
+        val withApps = McpCatalog.recommended(alwaysOn + setOf("spline", "blender", "notion"), setOf("browser")).map { it.id }
+        assertTrue("spline" in withApps && "blender" in withApps, withApps.toString())
+        assertTrue("browser" !in withApps && "notion" !in withApps, withApps.toString())
+        assertTrue(McpCatalog.recommended(all, all).isEmpty())
+    }
+
+    @Test
     fun `importa servidores de Claude Desktop separando los secretos`() {
         val json = """
             {"mcpServers": {

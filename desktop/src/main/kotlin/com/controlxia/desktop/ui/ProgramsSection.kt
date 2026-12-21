@@ -104,6 +104,26 @@ fun ProgramsSection(app: AppContext) {
     SectionLabel("Programas")
     val det = detected
     if (det == null) Hint("Buscando qué programas tenés…")
+    val recommended = det?.let { McpCatalog.recommended(it, s.mcpServers.map { c -> c.id }.toSet()) }.orEmpty()
+    if (recommended.isNotEmpty()) {
+        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
+            Column(Modifier.weight(1f)) { Hint("Recomendadas para esta PC: ${recommended.joinToString { it.name }}.") }
+            val label = busy[ALL_KEY]
+            Button(enabled = label == null, onClick = {
+                scope.launch {
+                    val results = mutableListOf<String>()
+                    recommended.forEachIndexed { i, entry ->
+                        busy = busy + (ALL_KEY to "${i + 1}/${recommended.size}…") + (entry.id to "Instalando…")
+                        results += app.controller.mcp.install(entry) { status -> busy = busy + (entry.id to status) }
+                        busy = busy - entry.id
+                    }
+                    busy = busy - ALL_KEY
+                    message = results.joinToString("\n")
+                    tick++
+                }
+            }) { Text(label ?: "Instalar todas") }
+        }
+    }
     val ordered = McpCatalog.entries.sortedWith(compareBy({ if (det?.contains(it.id) == true) 0 else 1 }, { if (it.advanced) 1 else 0 }))
     ordered.forEach { entry ->
         CatalogRow(app, entry, s.mcpServers.firstOrNull { it.id == entry.id }, statuses[entry.id], det?.contains(entry.id) == true, busy[entry.id]) { action ->
@@ -129,6 +149,8 @@ fun ProgramsSection(app: AppContext) {
     CustomServerForm(app)
 }
 
+private const val ALL_KEY = "__all__"
+
 @Composable
 private fun CatalogRow(
     app: AppContext,
@@ -146,6 +168,7 @@ private fun CatalogRow(
                     Text(entry.name, style = MaterialTheme.typography.titleSmall)
                     if (detected && entry.detectApps.isNotEmpty()) Tag("EN TU PC", Green)
                     if (entry.advanced) Tag("AVANZADA", Amber)
+                    if (entry.signIn) Tag("CON CUENTA", Accent)
                 }
                 Hint(entry.description)
             }
@@ -168,7 +191,7 @@ private fun CatalogRow(
             }
             if (status is McpStatus.Failed) TextButton(onClick = { onAction("retry") }) { Text("Reintentar") }
         }
-        if (entry.setupNote.isNotBlank() && (config != null || detected)) Hint(entry.setupNote)
+        if (entry.setupNote.isNotBlank() && (config != null || detected || entry.signIn)) Hint(entry.setupNote)
     }
     Hairline()
 }

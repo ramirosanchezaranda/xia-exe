@@ -204,14 +204,18 @@ class McpManager(
             val detected = detected()
             val configured = settings.current.mcpServers.associateBy { it.id }
             val status = statuses.value
-            val lines = McpCatalog.entries.filter { it.id in detected || it.id in configured }.map { e ->
+            val lines = McpCatalog.entries.map { e ->
                 val st = when (status[e.id]) {
                     is McpStatus.Ready -> "conectada"
                     is McpStatus.Failed -> "con error"
                     is McpStatus.Starting -> "iniciando"
-                    else -> if (configured[e.id]?.enabled == true) "agregada" else "disponible"
+                    else -> when {
+                        configured[e.id]?.enabled == true -> "agregada"
+                        e.id in detected -> "disponible"
+                        else -> "disponible, el programa no se ve en esta PC"
+                    }
                 }
-                "${e.id}: ${e.name} ($st) — ${e.description}"
+                "${e.id}: ${e.name} ($st) — ${e.description}" + if (e.signIn) " Pide iniciar sesión en el navegador." else ""
             } + settings.current.mcpServers.filter { it.source != McpSource.CATALOG }.map { c ->
                 "${c.id}: ${c.name} (${if (status[c.id] is McpStatus.Ready) "conectada" else "agregada"})"
             }
@@ -219,7 +223,7 @@ class McpManager(
         },
         tool(
             "install_integration",
-            "Instala y conecta una integración con un programa (por ejemplo excel, word, browser, files, blender). " +
+            "Instala y conecta una integración con un programa (por ejemplo excel, word, browser, files, blender, figma_cloud, framer, spline, canva, pinterest). " +
                 "Usá el id que da list_integrations.",
             ActionCategory.INSTALL,
             schema { string("id", "Id de la integración", required = true, enum = McpCatalog.entries.map { it.id }) },
