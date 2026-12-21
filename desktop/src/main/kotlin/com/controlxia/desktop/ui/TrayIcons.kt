@@ -30,7 +30,7 @@ object TrayIcons {
 
     fun forPhase(phase: Phase): Painter = cache.getOrPut(phase) {
         when (phase) {
-            Phase.LISTENING -> StatusIconPainter(Accent, Color.White, filled = true)
+            Phase.LISTENING -> StatusIconPainter(Accent, Paper, filled = true)
             Phase.THINKING -> StatusIconPainter(Amber, Color.White, filled = true)
             Phase.SPEAKING -> StatusIconPainter(Green, Color.White, filled = true)
             Phase.CONFIRMING -> StatusIconPainter(Warn, Color.White, filled = true)

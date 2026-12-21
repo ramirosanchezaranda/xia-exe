@@ -27,26 +27,61 @@ enum class LlmProviderType(
     val needsApiKey: Boolean = true,
     val needsBaseUrl: Boolean = false,
     val defaultBaseUrl: String? = null,
+    /** Dónde se saca la clave. */
+    val keyUrl: String? = null,
+    /** Si tiene uso gratis, en qué condiciones (para mostrarlo al elegir). */
+    val freeNote: String? = null,
+    /** Habla la API de OpenAI (Chat Completions) en [defaultBaseUrl]. */
+    val openAiWire: Boolean = false,
 ) {
     ANTHROPIC(
         displayName = "Anthropic (Claude)",
         suggestedModels = listOf("claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5"),
+        keyUrl = "https://console.anthropic.com/settings/keys",
     ),
     OPENAI(
         displayName = "OpenAI (GPT)",
         suggestedModels = listOf("gpt-4o-mini", "gpt-4o"),
         defaultBaseUrl = "https://api.openai.com/v1",
+        keyUrl = "https://platform.openai.com/api-keys",
+        openAiWire = true,
     ),
     GEMINI(
         displayName = "Google (Gemini)",
         suggestedModels = listOf("gemini-2.5-flash", "gemini-2.5-pro"),
+        keyUrl = "https://aistudio.google.com/apikey",
+        freeNote = "Tiene plan gratis con límites por minuto y por día.",
+    ),
+    GROQ(
+        displayName = "Groq (gratis, muy rápido)",
+        suggestedModels = emptyList(),
+        defaultBaseUrl = "https://api.groq.com/openai/v1",
+        keyUrl = "https://console.groq.com/keys",
+        freeNote = "Plan gratis sin tarjeta; los límites se ven en tu cuenta.",
+        openAiWire = true,
+    ),
+    OPENROUTER(
+        displayName = "OpenRouter (modelos gratis)",
+        suggestedModels = emptyList(),
+        defaultBaseUrl = "https://openrouter.ai/api/v1",
+        keyUrl = "https://openrouter.ai/settings/keys",
+        freeNote = "Los modelos que terminan en «:free» son gratis (unos 50 pedidos por día).",
+        openAiWire = true,
+    ),
+    CEREBRAS(
+        displayName = "Cerebras (crédito de prueba)",
+        suggestedModels = emptyList(),
+        defaultBaseUrl = "https://api.cerebras.ai/v1",
+        keyUrl = "https://cloud.cerebras.ai",
+        freeNote = "Da un crédito de prueba que vence; después es pago.",
+        openAiWire = true,
     ),
     OLLAMA(
         displayName = "Ollama (local, sin internet)",
-        suggestedModels = listOf("llama3.2", "qwen2.5", "llava"),
+        suggestedModels = listOf("qwen3:8b", "gpt-oss:20b", "qwen3:4b", "qwen2.5vl:7b"),
         needsApiKey = false,
         needsBaseUrl = true,
-        defaultBaseUrl = "http://localhost:11434/v1",
+        defaultBaseUrl = "http://localhost:11434",
     ),
     OPENAI_COMPATIBLE(
         displayName = "Compatible OpenAI (Groq, OpenRouter…)",
@@ -75,8 +110,11 @@ object LlmProviderFactory {
     fun create(config: LlmConfig): LlmProvider = when (config.type) {
         LlmProviderType.ANTHROPIC -> AnthropicProvider(config.apiKey, config.model, config.effort)
         LlmProviderType.GEMINI -> GeminiProvider(config.apiKey, config.model)
-        LlmProviderType.OPENAI,
-        LlmProviderType.OLLAMA,
+        LlmProviderType.OLLAMA -> OllamaProvider(
+            model = config.model,
+            baseUrl = config.baseUrl?.ifBlank { null } ?: LlmProviderType.OLLAMA.defaultBaseUrl!!,
+        )
+        LlmProviderType.OPENAI, LlmProviderType.GROQ, LlmProviderType.OPENROUTER, LlmProviderType.CEREBRAS,
         LlmProviderType.OPENAI_COMPATIBLE -> OpenAiCompatibleProvider(
             apiKey = config.apiKey,
             model = config.model,
