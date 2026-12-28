@@ -663,7 +663,7 @@ fun PrivacySection(app: AppContext) {
     SectionLabel("Dónde se guarda todo")
     Text(
         "Configuración e historial: ${AppPaths.dataDir.absolutePath}\n" +
-            "Claves: Administrador de credenciales de Windows (ControlXIA/…).",
+            "Claves: Administrador de credenciales de Windows (eterControl/…).",
         style = MaterialTheme.typography.bodySmall,
     )
     Row(horizontalArrangement = RowSpacing, modifier = Modifier.padding(top = 12.dp)) {

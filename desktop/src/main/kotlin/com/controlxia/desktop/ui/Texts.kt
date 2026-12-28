@@ -5,9 +5,9 @@ package com.controlxia.desktop.ui
  * poder sumar otro idioma con otro objeto equivalente sin tocar las pantallas.
  */
 object Texts {
-    const val APP = "ControlXIA"
-    const val SETTINGS_TITLE = "ControlXIA — Configuración"
-    const val ONBOARDING_TITLE = "ControlXIA — Primeros pasos"
+    const val APP = "eterControl"
+    const val SETTINGS_TITLE = "eterControl — Configuración"
+    const val ONBOARDING_TITLE = "eterControl — Primeros pasos"
 
     // Bandeja
     const val TRAY_TALK = "Hablar con %s"

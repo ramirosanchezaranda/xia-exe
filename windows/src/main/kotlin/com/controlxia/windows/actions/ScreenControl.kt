@@ -214,14 +214,14 @@ class ScreenControl(
               static bool dpi;
               static void Dpi() { if (!dpi) { try { SetProcessDpiAwarenessContext(new IntPtr(-4)); } catch { } dpi = true; } }
               static string ProcName(uint pid) { try { return System.Diagnostics.Process.GetProcessById((int)pid).ProcessName; } catch { return ""; } }
-              // La ventana de arriba que no sea de ControlXIA (Java) ni de este PowerShell.
+              // La ventana de arriba que no sea de eterControl (Java) ni de este PowerShell.
               static IntPtr Target() {
                 IntPtr h = GetForegroundWindow();
                 int me = System.Diagnostics.Process.GetCurrentProcess().Id;
                 for (int i = 0; i < 50 && h != IntPtr.Zero; i++) {
                   uint pid; GetWindowThreadProcessId(h, out pid);
                   string name = ProcName(pid);
-                  if (IsWindowVisible(h) && name != "java" && name != "javaw" && name != "ControlXIA" && pid != me) return h;
+                  if (IsWindowVisible(h) && name != "java" && name != "javaw" && name != "ControlXIA" && name != "eterControl" && pid != me) return h;
                   h = GetWindow(h, 2);
                 }
                 return GetForegroundWindow();

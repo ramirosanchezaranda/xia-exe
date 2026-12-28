@@ -46,10 +46,10 @@ compose.desktop {
 
         nativeDistributions {
             targetFormats(TargetFormat.Exe, TargetFormat.Msi)
-            packageName = "ControlXIA"
+            packageName = "eterControl"
             packageVersion = appVersion
             description = "Asistente de voz para Windows"
-            vendor = "ControlXIA"
+            vendor = "eterControl"
             // Runtime completo: más pesado, pero evita que falte un módulo del JDK
             // (sonido, TLS, JNA) en la PC del usuario.
             includeAllModules = true
@@ -59,7 +59,7 @@ compose.desktop {
                 perUserInstall = true
                 dirChooser = true
                 menu = true
-                menuGroup = "ControlXIA"
+                menuGroup = "eterControl"
                 shortcut = true
                 // Fijo para que las versiones nuevas actualicen la instalada.
                 upgradeUuid = "6f1b8a52-3c1e-4d4b-9a0e-2f8d7c5b1e43"
@@ -133,21 +133,21 @@ val downloadWindowsJre by tasks.registering {
 
 tasks.register<Zip>("portableWindowsZip") {
     group = "distribution"
-    description = "Arma ControlXIA portable para Windows (zip con Java incluido)"
+    description = "Arma eterControl portable para Windows (zip con Java incluido)"
     dependsOn(tasks.named("jar"), downloadWindowsJre)
     doFirst {
         check(targetWindows) { "Corré la tarea con -PtargetOs=windows" }
     }
-    archiveFileName.set("ControlXIA-$appVersion-windows-portable.zip")
+    archiveFileName.set("eterControl-$appVersion-windows-portable.zip")
     destinationDirectory.set(layout.buildDirectory.dir("portable"))
-    into("ControlXIA") {
+    into("eterControl") {
         from(tasks.named("jar")) { into("lib") }
         from(configurations.named("runtimeClasspath")) { into("lib") }
         from(project.file("src/portable"))
     }
     from(jreZip.map { zipTree(it) }) {
-        // El zip trae una carpeta "jdk-17…-jre/": queda como ControlXIA/runtime/.
-        eachFile { path = path.replaceFirst(Regex("^[^/]+/"), "ControlXIA/runtime/") }
+        // El zip trae una carpeta "jdk-17…-jre/": queda como eterControl/runtime/.
+        eachFile { path = path.replaceFirst(Regex("^[^/]+/"), "eterControl/runtime/") }
     }
     includeEmptyDirs = false
 }

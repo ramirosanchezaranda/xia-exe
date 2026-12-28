@@ -25,5 +25,5 @@ jobs:
         run: ./gradlew.bat :desktop:packageExe --no-daemon
       - uses: actions/upload-artifact@v4
         with:
-          name: ControlXIA-instalador
+          name: eterControl-instalador
           path: desktop/build/compose/binaries/main/exe/*.exe

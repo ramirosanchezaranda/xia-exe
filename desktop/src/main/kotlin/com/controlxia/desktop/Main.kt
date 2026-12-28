@@ -43,7 +43,7 @@ fun main(args: Array<String>) {
     // Tiene que fijarse antes de que se cargue cualquier clase de JNA.
     System.setProperty("jna.encoding", "UTF-8")
     if (!SingleInstance.acquire()) {
-        JOptionPane.showMessageDialog(null, "ControlXIA ya está abierto: buscalo en la bandeja del sistema.")
+        JOptionPane.showMessageDialog(null, "eterControl ya está abierto: buscalo en la bandeja del sistema.")
         return
     }
     Thread.setDefaultUncaughtExceptionHandler { _, e -> Log.e("Error no controlado", e) }
@@ -54,7 +54,7 @@ fun main(args: Array<String>) {
     val controller = AssistantController(settings, secrets, history)
     val app = AppContext(settings, secrets, history, controller)
     controller.start()
-    Log.i("ControlXIA iniciado")
+    Log.i("eterControl iniciado")
 
     val startInTray = "--tray" in args
 

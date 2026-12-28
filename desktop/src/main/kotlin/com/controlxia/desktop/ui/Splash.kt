@@ -39,7 +39,7 @@ import androidx.compose.ui.window.rememberWindowState
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
-private const val WORD = "ControlXIA"
+private const val WORD = "eterControl"
 
 /**
  * La presentación al abrir la app: el orbe aparece con un resorte, un anillo de luz se abre desde él, las letras del
@@ -51,7 +51,7 @@ fun SplashWindow(agentName: String, onDone: () -> Unit) {
     Window(
         onCloseRequest = onDone,
         state = state,
-        title = "ControlXIA",
+        title = "eterControl",
         undecorated = true,
         transparent = true,
         resizable = false,

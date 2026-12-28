@@ -32,13 +32,21 @@ interface SecretStore {
 /**
  * Administrador de credenciales de Windows (D6): las claves quedan cifradas
  * por el sistema con la cuenta del usuario y se ven en "Credenciales de
- * Windows" como ControlXIA/…
+ * Windows" como eterControl/… (las guardadas como ControlXIA/… se siguen
+ * leyendo y se copian al nombre nuevo).
  */
 class WindowsCredentialStore : SecretStore {
 
     override fun get(key: String): String {
+        read(target(key)).takeIf { it.isNotEmpty() }?.let { return it }
+        val legacy = read(legacyTarget(key))
+        if (legacy.isNotEmpty()) runCatching { set(key, legacy) }
+        return legacy
+    }
+
+    private fun read(target: String): String {
         val ref = PointerByReference()
-        if (!CredApi.INSTANCE.CredReadW(WString(target(key)), CRED_TYPE_GENERIC, 0, ref)) return ""
+        if (!CredApi.INSTANCE.CredReadW(WString(target), CRED_TYPE_GENERIC, 0, ref)) return ""
         return try {
             val cred = Credential(ref.value)
             if (cred.CredentialBlobSize == 0 || cred.CredentialBlob == null) ""
@@ -51,6 +59,7 @@ class WindowsCredentialStore : SecretStore {
     override fun set(key: String, value: String) {
         if (value.isEmpty()) {
             CredApi.INSTANCE.CredDeleteW(WString(target(key)), CRED_TYPE_GENERIC, 0)
+            CredApi.INSTANCE.CredDeleteW(WString(legacyTarget(key)), CRED_TYPE_GENERIC, 0)
             return
         }
         val bytes = value.toByteArray(Charsets.UTF_8)
@@ -61,14 +70,15 @@ class WindowsCredentialStore : SecretStore {
             CredentialBlobSize = bytes.size
             CredentialBlob = blob
             Persist = CRED_PERSIST_LOCAL_MACHINE
-            UserName = WString("ControlXIA")
+            UserName = WString(AppPaths.APP_NAME)
         }
         if (!CredApi.INSTANCE.CredWriteW(cred, 0)) {
             throw IllegalStateException("No se pudo guardar la credencial (error ${Native.getLastError()})")
         }
     }
 
-    private fun target(key: String) = "ControlXIA/$key"
+    private fun target(key: String) = "${AppPaths.APP_NAME}/$key"
+    private fun legacyTarget(key: String) = "${AppPaths.LEGACY_NAME}/$key"
 
     @Suppress("PropertyName")
     @Structure.FieldOrder(
@@ -120,7 +130,7 @@ class FileSecretStore(private val file: File) : SecretStore {
     @Synchronized
     override fun set(key: String, value: String) {
         if (value.isEmpty()) props.remove(key) else props.setProperty(key, value)
-        file.outputStream().use { props.store(it, "ControlXIA (solo desarrollo)") }
+        file.outputStream().use { props.store(it, "eterControl (solo desarrollo)") }
         runCatching {
             file.setReadable(false, false); file.setReadable(true, true)
             file.setWritable(false, false); file.setWritable(true, true)

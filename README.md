@@ -1,9 +1,9 @@
-# ControlXIA para Windows
+# eterControl para Windows
 
 Asistente de voz para la PC: vive en la bandeja del sistema, escucha una
 palabra de activación, entiende pedidos en lenguaje natural con el LLM que
 elijas y ejecuta acciones en la computadora. Es la versión de escritorio de la
-[app de Android](https://github.com/ramirosanchezaranda/ControlXIA), con el
+[app de Android](https://github.com/ramirosanchezaranda/eterControl), con el
 mismo cerebro.
 
 > «Xia, abrí Spotify» · «subí el volumen» · «poneme un temporizador de 10 minutos» ·
@@ -25,7 +25,7 @@ mismo cerebro.
 
 ## Instalar
 
-1. Descargá o generá el instalador `ControlXIA-x.y.z.exe` (ver [docs/COMPILAR.md](docs/COMPILAR.md)).
+1. Descargá o generá el instalador `eterControl-x.y.z.exe` (ver [docs/COMPILAR.md](docs/COMPILAR.md)).
 2. Instalalo: es por usuario y no pide permisos de administrador.
 3. El asistente de primera vez te guía para elegir el LLM y cargar la clave,
    descargar el modelo de voz en español (~40 MB) y elegir la palabra de activación.

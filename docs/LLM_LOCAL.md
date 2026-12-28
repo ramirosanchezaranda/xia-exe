@@ -11,10 +11,10 @@ costo es que necesita una placa de video para responder rápido.
    ```
    ollama pull qwen3:8b
    ```
-3. En ControlXIA › Cerebro elegí **Ollama**, escribí el modelo y tocá
+3. En eterControl › Cerebro elegí **Ollama**, escribí el modelo y tocá
    *Probar conexión* o *Ver modelos instalados*.
 
-ControlXIA usa la API nativa de Ollama con un contexto de 16k tokens y deja el
+eterControl usa la API nativa de Ollama con un contexto de 16k tokens y deja el
 modelo cargado 30 minutos para que los pedidos siguientes sean rápidos.
 
 ## Qué modelo elegir
@@ -34,6 +34,6 @@ contestar.
 
 ## Lo más cómodo: nube + local de respaldo
 
-En ControlXIA › Cerebro podés dejar un proveedor en la nube como principal y
+En eterControl › Cerebro podés dejar un proveedor en la nube como principal y
 Ollama como **respaldo**: si la nube falla o te limita (error 429), el pedido
 sigue con el modelo local sin que tengas que hacer nada.

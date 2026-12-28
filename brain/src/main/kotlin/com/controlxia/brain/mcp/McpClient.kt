@@ -43,7 +43,7 @@ data class McpServerInfo(val name: String, val version: String, val protocolVers
 class McpClient(
     private val transport: McpTransport,
     private val requestTimeoutMs: Long = 60_000,
-    private val clientName: String = "ControlXIA",
+    private val clientName: String = "eterControl",
     private val clientVersion: String = "0.2.0",
 ) : AutoCloseable {
 
@@ -164,7 +164,7 @@ class McpClient(
             "roots/list" -> put("result", buildJsonObject { put("roots", buildJsonArray { }) })
             else -> put("error", buildJsonObject {
                 put("code", -32601)
-                put("message", "ControlXIA no soporta $method")
+                put("message", "eterControl no soporta $method")
             })
         }
     }

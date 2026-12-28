@@ -12,7 +12,7 @@ import java.util.zip.ZipInputStream
 
 /**
  * Descarga y carga del modelo de Vosk en español (~40 MB). Se baja una sola
- * vez a %APPDATA%\ControlXIA\models y después funciona sin internet.
+ * vez a %APPDATA%\eterControl\models y después funciona sin internet.
  */
 object VoskModels {
 

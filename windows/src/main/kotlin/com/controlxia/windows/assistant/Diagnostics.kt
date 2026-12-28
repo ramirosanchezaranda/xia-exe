@@ -49,7 +49,7 @@ object Diagnostics {
         log: List<String>,
         now: LocalDateTime = LocalDateTime.now(),
     ): String = redact(buildString {
-        appendLine("== Informe de ControlXIA · ${now.format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss"))} ==")
+        appendLine("== Informe de eterControl · ${now.format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss"))} ==")
         appendLine("Windows: ${System.getProperty("os.name")} ${System.getProperty("os.version")} · Java ${System.getProperty("java.version")}")
         appendLine()
         appendLine("-- Cerebro --")
@@ -92,7 +92,7 @@ object Diagnostics {
         val home = File(System.getProperty("user.home"))
         val desktop = listOf(File(home, "Desktop"), File(home, "OneDrive/Desktop"), File(home, "Escritorio"), File(home, "OneDrive/Escritorio"))
             .firstOrNull { it.isDirectory } ?: AppPaths.dataDir
-        val file = File(desktop, "ControlXIA-informe-${now.format(DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss"))}.txt")
+        val file = File(desktop, "eterControl-informe-${now.format(DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss"))}.txt")
         file.writeText(text)
         return file
     }

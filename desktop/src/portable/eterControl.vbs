@@ -1,4 +1,4 @@
-' Lanzador de ControlXIA portable: abre la app sin ventana de consola.
+' Lanzador de eterControl portable: abre la app sin ventana de consola.
 ' Doble clic para abrir. Con --tray arranca minimizado en la bandeja.
 Set fso = CreateObject("Scripting.FileSystemObject")
 dir = fso.GetParentFolderName(WScript.ScriptFullName)

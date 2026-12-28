@@ -52,7 +52,7 @@ fun PhoneSection(app: AppContext) {
 
     SectionLabel("Si no la encuentra")
     Hint(
-        "• La primera vez Windows pregunta si dejás que ControlXIA use la red: permitilo en redes privadas.\n" +
+        "• La primera vez Windows pregunta si dejás que eterControl use la red: permitilo en redes privadas.\n" +
             "• Tu wifi tiene que estar como red privada (Configuración › Red › Propiedades).\n" +
             "• Si antes instalaste ControlXIA-PC.ps1, desinstalalo con -Uninstall: usa los mismos puertos.\n" +
             "• Para prenderla desde el teléfono (Wake-on-LAN) conviene el cable de red.",

@@ -11,7 +11,7 @@ import com.sun.jna.platform.win32.WinReg
 object Autostart {
 
     private const val RUN_KEY = "Software\\Microsoft\\Windows\\CurrentVersion\\Run"
-    private const val VALUE = "ControlXIA"
+    private const val VALUE = AppPaths.APP_NAME
 
     /**
      * Comando de arranque: el .exe instalado por jpackage o, en la versión
@@ -25,6 +25,10 @@ object Autostart {
     fun apply(enabled: Boolean): String? {
         if (!AppPaths.isWindows) return "Solo disponible en Windows"
         return runCatching {
+            // La entrada del nombre anterior apunta al lanzador viejo: se reemplaza por la nueva.
+            if (Advapi32Util.registryValueExists(WinReg.HKEY_CURRENT_USER, RUN_KEY, AppPaths.LEGACY_NAME)) {
+                Advapi32Util.registryDeleteValue(WinReg.HKEY_CURRENT_USER, RUN_KEY, AppPaths.LEGACY_NAME)
+            }
             if (enabled) {
                 val command = launchCommand ?: return "El arranque automático funciona con la app instalada"
                 Advapi32Util.registrySetStringValue(WinReg.HKEY_CURRENT_USER, RUN_KEY, VALUE, command)

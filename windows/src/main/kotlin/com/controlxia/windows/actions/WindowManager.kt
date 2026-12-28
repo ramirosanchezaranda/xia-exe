@@ -25,7 +25,7 @@ object WindowManager {
 
     private val ownPid = ProcessHandle.current().pid().toInt()
 
-    /** Ventanas visibles con título, en orden de arriba hacia abajo, sin las de ControlXIA. */
+    /** Ventanas visibles con título, en orden de arriba hacia abajo, sin las de eterControl. */
     fun list(): List<WindowInfo> {
         if (!AppPaths.isWindows) return emptyList()
         val out = mutableListOf<WindowInfo>()
@@ -46,7 +46,7 @@ object WindowManager {
         return out
     }
 
-    /** La ventana en la que está trabajando el usuario (la de arriba que no es de ControlXIA). */
+    /** La ventana en la que está trabajando el usuario (la de arriba que no es de eterControl). */
     fun active(): WindowInfo? = list().firstOrNull()
 
     fun find(query: String): WindowInfo? {

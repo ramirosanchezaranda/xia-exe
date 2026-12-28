@@ -73,7 +73,7 @@ class WebPageReader(
             }
             // Las direcciones escritas como número (127.0.0.1, [::1]) OkHttp no las resuelve por DNS: se miran acá.
             if (!literalAllowed(uri.host)) return ToolResult("No leo direcciones de esta computadora o de la red local.", isError = true)
-            val call = http.newCall(Request.Builder().url(url).header("User-Agent", "Mozilla/5.0 (ControlXIA)").build())
+            val call = http.newCall(Request.Builder().url(url).header("User-Agent", "Mozilla/5.0 (eterControl)").build())
             val hop = try {
                 cancellable(call) { fetch(call, url) }
             } catch (e: CancellationException) {
