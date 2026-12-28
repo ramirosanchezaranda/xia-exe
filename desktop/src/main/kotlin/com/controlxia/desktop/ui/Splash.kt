@@ -27,6 +27,7 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.font.FontWeight
@@ -124,6 +125,22 @@ fun SplashContent(agentName: String, onDone: () -> Unit, autoPlay: Boolean = tru
         val glow = Accent
         Canvas(Modifier.fillMaxSize()) {
             val center = Offset(size.width / 2, size.height * 0.40f)
+            // El resplandor «Eclipse» de eterDesk: un aro encendido con halo azul alrededor del orbe.
+            val e = orb.value
+            val eclipse = size.minDimension * (0.30f + 0.04f * e)
+            drawCircle(
+                Brush.radialGradient(
+                    0.0f to Color.Transparent,
+                    0.70f to Color.Transparent,
+                    0.80f to Color(0xFF5278F2).copy(alpha = 0.35f * e),
+                    0.88f to Color(0xFFF77340).copy(alpha = 0.85f * e),
+                    0.91f to Color(0xFFFFD1AD).copy(alpha = 0.9f * e),
+                    0.95f to Color(0xFF5278F2).copy(alpha = 0.25f * e),
+                    1.0f to Color.Transparent,
+                    center = center, radius = eclipse,
+                ),
+                eclipse, center,
+            )
             drawCircle(
                 Brush.radialGradient(listOf(glow.copy(alpha = 0.16f * orb.value), glow.copy(alpha = 0f)), center, size.minDimension * 0.55f),
                 size.minDimension * 0.55f, center,

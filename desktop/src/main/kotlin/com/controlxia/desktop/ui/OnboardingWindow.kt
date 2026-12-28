@@ -48,10 +48,10 @@ fun OnboardingWindow(app: AppContext, onDone: () -> Unit, onClose: () -> Unit) {
     var step by remember { mutableStateOf(0) }
     val steps = listOf("Bienvenida", "Cerebro", "Micrófono y voz", "Activación")
 
-    Window(onCloseRequest = onClose, state = state, title = Texts.ONBOARDING_TITLE) {
-        XiaTheme {
+    EterWindow(Texts.ONBOARDING_TITLE, state, onClose, minSize = DpSize(600.dp, 520.dp)) {
+        run {
             Surface(Modifier.fillMaxSize(), color = Paper) {
-                Column(Modifier.fillMaxSize().padding(32.dp)) {
+                Column(Modifier.fillMaxSize().padding(start = 32.dp, end = 32.dp, bottom = 32.dp, top = TitleBarHeight)) {
                     StepProgress(step, steps.size)
                     AnimatedContent(
                         targetState = step,
@@ -60,9 +60,9 @@ fun OnboardingWindow(app: AppContext, onDone: () -> Unit, onClose: () -> Unit) {
                     ) { shown ->
                         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(top = 12.dp)) {
                             Text(
-                                "PASO ${shown + 1} DE ${steps.size} · ${steps[shown].uppercase()}",
+                                "Paso ${shown + 1} de ${steps.size} · ${steps[shown]}",
                                 style = MaterialTheme.typography.labelMedium,
-                                color = Accent,
+                                color = Muted,
                                 modifier = Modifier.padding(bottom = 4.dp),
                             )
                             when (shown) {

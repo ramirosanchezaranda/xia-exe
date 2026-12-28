@@ -55,8 +55,8 @@ internal enum class Section(val title: String) {
 fun SettingsWindow(app: AppContext, onClose: () -> Unit) {
     val state = rememberWindowState(size = DpSize(900.dp, 680.dp), position = WindowPosition.Aligned(Alignment.Center))
     var section by remember { mutableStateOf(Section.ASSISTANT) }
-    Window(onCloseRequest = onClose, state = state, title = Texts.SETTINGS_TITLE) {
-        XiaTheme { SettingsContent(app, section) { section = it } }
+    EterWindow(Texts.SETTINGS_TITLE, state, onClose, minSize = DpSize(760.dp, 520.dp)) {
+        SettingsContent(app, section) { section = it }
     }
 }
 
@@ -69,7 +69,7 @@ internal fun SettingsContent(app: AppContext, section: Section, onSection: (Sect
                     Column(
                         Modifier.width(212.dp).fillMaxHeight()
                             .background(SidePanel)
-                            .padding(horizontal = 10.dp, vertical = 14.dp),
+                            .padding(start = 10.dp, end = 10.dp, top = 12.dp, bottom = 14.dp),
                     ) {
                         Text(
                             Texts.APP,
@@ -77,11 +77,17 @@ internal fun SettingsContent(app: AppContext, section: Section, onSection: (Sect
                             color = Ink,
                             modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
                         )
-                        Spacer(Modifier.height(16.dp))
+                        Spacer(Modifier.height(14.dp))
                         SectionList(section, onSection)
                     }
                     // Cada sección tiene su propio scroll: al volver a una, arranca arriba y entra con su animación.
                     Column(Modifier.weight(1f).fillMaxHeight()) {
+                    // El título queda fijo arriba, junto a los botones de la ventana, como en eterDesk.
+                    AnimatedContent(
+                        targetState = section,
+                        transitionSpec = Motion.textChange(),
+                        modifier = Modifier.fillMaxWidth().padding(start = 26.dp, end = 110.dp, top = 10.dp, bottom = 6.dp),
+                    ) { shown -> Text(shown.title, style = MaterialTheme.typography.headlineMedium, maxLines = 1) }
                     AnimatedContent(
                         targetState = section,
                         transitionSpec = Motion.pageChange(),
@@ -90,9 +96,8 @@ internal fun SettingsContent(app: AppContext, section: Section, onSection: (Sect
                         Column(
                             Modifier.fillMaxSize()
                                 .verticalScroll(rememberScrollState())
-                                .padding(start = 26.dp, end = 26.dp, top = 12.dp, bottom = 24.dp),
+                                .padding(start = 26.dp, end = 26.dp, top = 0.dp, bottom = 24.dp),
                         ) {
-                            Text(shown.title, style = MaterialTheme.typography.headlineMedium)
                             when (shown) {
                                 Section.ASSISTANT -> AssistantSection(app)
                                 Section.LLM -> LlmSection(app)
@@ -139,7 +144,11 @@ private fun SectionList(selected: Section, onSelect: (Section) -> Unit) {
                         .padding(horizontal = 10.dp),
                     contentAlignment = Alignment.CenterStart,
                 ) {
-                    Text(s.title, style = MaterialTheme.typography.bodyMedium, color = color)
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        SectionIcon(s, color)
+                        Spacer(Modifier.width(10.dp))
+                        Text(s.title, style = MaterialTheme.typography.bodyMedium, color = color)
+                    }
                 }
             }
         }

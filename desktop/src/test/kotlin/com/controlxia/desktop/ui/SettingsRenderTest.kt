@@ -16,6 +16,12 @@ import kotlinx.coroutines.yield
 import java.nio.file.Files
 import kotlin.test.Test
 import kotlin.test.assertTrue
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
 
 /**
  * Dibuja Configuración en claro y en oscuro, sin abrir ventanas. Con la
@@ -50,9 +56,19 @@ class SettingsRenderTest {
         val app = app()
         listOf(Section.ASSISTANT, Section.LLM, Section.PROGRAMS).forEach { section ->
             for (dark in listOf(false, true)) {
-                val png = render("${section.name.lowercase()}-${if (dark) "oscuro" else "claro"}", dark) { SettingsContent(app, section) {} }
+                val png = render("${section.name.lowercase()}-${if (dark) "oscuro" else "claro"}", dark) {
+                    Box(Modifier.fillMaxSize()) {
+                        SettingsContent(app, section) {}
+                        WindowControls(false, {}, {}, {}, Modifier.align(Alignment.TopEnd).padding(top = 10.dp, end = 14.dp))
+                    }
+                }
                 assertTrue(png.size > 10_000)
             }
         }
+    }
+
+    @Test
+    fun `la presentacion se dibuja`() {
+        assertTrue(render("presentacion", dark = true) { SplashContent("Xia", onDone = {}) }.size > 5_000)
     }
 }
