@@ -6,6 +6,9 @@ import com.sun.jna.platform.win32.Kernel32
 import com.sun.jna.platform.win32.User32
 import com.sun.jna.platform.win32.WinDef
 import com.sun.jna.platform.win32.WinUser
+import java.awt.GraphicsEnvironment
+import java.awt.Rectangle
+import kotlin.math.roundToInt
 
 /** Llamadas sueltas a Win32 que no justifican una clase propia. */
 object Win32 {
@@ -57,6 +60,25 @@ object Win32 {
     }
 
     fun currentThreadId(): Int = Kernel32.INSTANCE.GetCurrentThreadId()
+
+    /**
+     * Monitor de la ventana activa, en coordenadas de AWT/Robot (físicas ÷ la
+     * escala del monitor principal, que es lo que usa Robot). Null fuera de
+     * Windows o si no se puede saber.
+     */
+    fun foregroundMonitorBounds(): Rectangle? = runCatching {
+        val hwnd = User32.INSTANCE.GetForegroundWindow() ?: return null
+        val monitor = User32.INSTANCE.MonitorFromWindow(hwnd, WinUser.MONITOR_DEFAULTTONEAREST) ?: return null
+        val info = WinUser.MONITORINFO()
+        if (!User32.INSTANCE.GetMonitorInfo(monitor, info).booleanValue()) return null
+        val scale = GraphicsEnvironment.getLocalGraphicsEnvironment().defaultScreenDevice
+            .defaultConfiguration.defaultTransform.scaleX
+        val r = info.rcMonitor
+        Rectangle(
+            (r.left / scale).roundToInt(), (r.top / scale).roundToInt(),
+            ((r.right - r.left) / scale).roundToInt(), ((r.bottom - r.top) / scale).roundToInt(),
+        )
+    }.getOrNull()
 
     const val WM_SYSCOMMAND = 0x0112
     const val SC_MONITORPOWER = 0xF170

@@ -12,9 +12,14 @@ import java.util.zip.ZipInputStream
 
 /**
  * Descarga y carga del modelo de Vosk en español (~40 MB). Se baja una sola
- * vez a %APPDATA%\ControlXIA\models y después funciona sin internet.
+ * vez a %APPDATA%\eterControl\models y después funciona sin internet.
  */
 object VoskModels {
+
+    init {
+        // Por si se usa sin pasar por main(): Vosk devuelve el texto en UTF-8.
+        if (System.getProperty("jna.encoding") == null) System.setProperty("jna.encoding", "UTF-8")
+    }
 
     const val DEFAULT_NAME = "vosk-model-small-es-0.42"
     const val DEFAULT_URL = "https://alphacephei.com/vosk/models/$DEFAULT_NAME.zip"

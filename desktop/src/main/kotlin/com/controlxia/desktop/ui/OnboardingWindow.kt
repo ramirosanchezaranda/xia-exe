@@ -1,5 +1,14 @@
 package com.controlxia.desktop.ui
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -8,9 +17,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -41,21 +48,29 @@ fun OnboardingWindow(app: AppContext, onDone: () -> Unit, onClose: () -> Unit) {
     var step by remember { mutableStateOf(0) }
     val steps = listOf("Bienvenida", "Cerebro", "Micrófono y voz", "Activación")
 
-    Window(onCloseRequest = onClose, state = state, title = Texts.ONBOARDING_TITLE) {
-        XiaTheme {
+    EterWindow(Texts.ONBOARDING_TITLE, state, onClose, minSize = DpSize(600.dp, 520.dp)) {
+        run {
             Surface(Modifier.fillMaxSize(), color = Paper) {
-                Column(Modifier.fillMaxSize().padding(32.dp)) {
-                    Text(
-                        "PASO ${step + 1} DE ${steps.size} · ${steps[step].uppercase()}",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = Accent,
-                    )
-                    Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(top = 12.dp)) {
-                        when (step) {
-                            0 -> WelcomeStep(app)
-                            1 -> BrainStep(app)
-                            2 -> VoiceStep(app)
-                            else -> WakeStep(app)
+                Column(Modifier.fillMaxSize().padding(start = 32.dp, end = 32.dp, bottom = 32.dp, top = TitleBarHeight)) {
+                    StepProgress(step, steps.size)
+                    AnimatedContent(
+                        targetState = step,
+                        transitionSpec = { Motion.stepChange(forward = targetState > initialState) },
+                        modifier = Modifier.weight(1f).fillMaxWidth(),
+                    ) { shown ->
+                        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(top = 12.dp)) {
+                            Text(
+                                "Paso ${shown + 1} de ${steps.size} · ${steps[shown]}",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = Muted,
+                                modifier = Modifier.padding(bottom = 4.dp),
+                            )
+                            when (shown) {
+                                0 -> WelcomeStep(app)
+                                1 -> BrainStep(app)
+                                2 -> VoiceStep(app)
+                                else -> WakeStep(app)
+                            }
                         }
                     }
                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -79,6 +94,13 @@ fun OnboardingWindow(app: AppContext, onDone: () -> Unit, onClose: () -> Unit) {
 @Composable
 private fun WelcomeStep(app: AppContext) {
     val s by app.settings.state.collectAsState()
+    // La marca grande, fina y espaciada, como la pantalla de inicio de la referencia.
+    Text(
+        s.agentName.ifBlank { "Xia" }.toList().joinToString(" "),
+        style = MaterialTheme.typography.displaySmall,
+        modifier = Modifier.fillMaxWidth().padding(vertical = 28.dp).appear(distance = 24),
+        textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+    )
     Text("Hola. Vamos a dejar listo tu asistente.", style = MaterialTheme.typography.headlineMedium)
     VSpace(12)
     Text(
@@ -112,7 +134,7 @@ private fun BrainStep(app: AppContext) {
         onSelect = { v -> app.settings.update { it.copy(llm = it.llm.copy(active = v)) } },
     )
     ProviderEditor(app, s.llm.active)
-    Hint("¿Sin internet? Elegí Ollama e instalalo desde ollama.com; corre el modelo en tu PC.")
+    Hint("¿Querés empezar gratis? Groq, OpenRouter y Gemini dan clave gratis. ¿Sin internet? Ollama corre el modelo en tu PC.")
 }
 
 @Composable
@@ -135,4 +157,16 @@ private fun WakeStep(app: AppContext) {
     WakeWordEditor(app)
     SectionLabel("Atajo de teclado")
     Text("También podés abrirlo con ${s.hotkey} desde cualquier programa.", style = MaterialTheme.typography.bodyMedium)
+}
+
+/** Una rayita por paso; la del paso actual se estira y se ilumina (como los puntos de páginas de iOS). */
+@Composable
+private fun StepProgress(step: Int, count: Int) {
+    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.padding(bottom = 8.dp)) {
+        repeat(count) { i ->
+            val width by animateDpAsState(if (i == step) 28.dp else 8.dp, Motion.lively())
+            val color by animateColorAsState(if (i <= step) Ink else Hairline, Motion.settle())
+            Box(Modifier.width(width).height(4.dp).background(color, RoundedCornerShape(50)))
+        }
+    }
 }

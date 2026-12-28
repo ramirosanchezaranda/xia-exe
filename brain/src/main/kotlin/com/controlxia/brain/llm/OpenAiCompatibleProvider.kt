@@ -48,8 +48,27 @@ class OpenAiCompatibleProvider(
             if (apiKey.isNotBlank()) put("Authorization", "Bearer $apiKey")
         }
 
-        return parse(HttpJson.post(url, headers, body))
+        return try {
+            parse(HttpJson.post(url, headers, body))
+        } catch (e: LlmException) {
+            // Groq devuelve 400 tool_use_failed cuando el modelo escribe mal una llamada a herramienta: suele salir bien
+            // al segundo intento. Si vuelve a fallar, se explica qué pasa en vez del JSON crudo.
+            if (e.statusCode != 400 || TOOL_USE_FAILED !in e.message.orEmpty()) throw e
+            try {
+                parse(HttpJson.post(url, headers, body))
+            } catch (again: LlmException) {
+                if (again.statusCode != 400 || TOOL_USE_FAILED !in again.message.orEmpty()) throw again
+                throw LlmException(
+                    "El modelo $model armó mal una llamada a herramienta dos veces (tool_use_failed). " +
+                        "Probá un modelo más grande o con mejor soporte de herramientas.",
+                    again, statusCode = 400,
+                )
+            }
+        }
     }
+
+    /** Si el modelo no acepta imágenes, las capturas no se mandan (Groq y otros rechazan todo el pedido). */
+    private val acceptsImages = ModelCapabilities.supportsVision(providerType, model)
 
     internal fun parse(response: JsonObject): LlmResponse {
         val message = (response["choices"] as? JsonArray)?.firstOrNull()
@@ -134,7 +153,9 @@ class OpenAiCompatibleProvider(
 
     private fun userMessage(text: String, images: List<ImageData>) = buildJsonObject {
         put("role", "user")
-        if (images.isEmpty()) {
+        if (images.isNotEmpty() && !acceptsImages) {
+            put("content", "$text\n(No se adjunta la imagen: este modelo no ve imágenes. Usá screen_read para saber qué hay en la ventana.)")
+        } else if (images.isEmpty()) {
             put("content", text)
         } else {
             put("content", buildJsonArray {
@@ -152,5 +173,9 @@ class OpenAiCompatibleProvider(
                 }
             })
         }
+    }
+
+    private companion object {
+        const val TOOL_USE_FAILED = "tool_use_failed"
     }
 }

@@ -3,7 +3,7 @@ package com.controlxia.windows.assistant
 import com.controlxia.windows.config.AppPaths
 import java.time.LocalDateTime
 
-/** Log mínimo a archivo (%APPDATA%\ControlXIA\controlxia.log) para diagnosticar en la PC del usuario. */
+/** Log mínimo a archivo (%APPDATA%\eterControl\etercontrol.log) para diagnosticar en la PC del usuario. */
 object Log {
     private const val MAX_BYTES = 1_000_000L
 

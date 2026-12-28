@@ -91,6 +91,19 @@ class SapiTextToSpeech(private val shell: PowerShellHost) : TextToSpeech {
         return p
     }
 
+    /** PowerShell propio para generar audio: no espera a las herramientas que usan el otro. */
+    private val synthShell by lazy { PowerShellHost() }
+
+    /**
+     * Genera la frase como audio (PCM de 16 bits, 24 kHz, mono) en vez de decirla: el modo en vivo encadenado la
+     * reproduce por su cuenta, así se puede cortar si el usuario habla encima. null si Windows no pudo.
+     */
+    suspend fun synthesize(text: String, prefs: VoicePreferences): ByteArray? {
+        if (text.isBlank()) return null
+        val out = synthShell.run(synthScript(text, prefs), timeoutMs = 30_000)
+        return runCatching { Base64.getDecoder().decode(out.trim()) }.getOrNull()?.takeIf { it.isNotEmpty() }
+    }
+
     fun close() {
         warm?.destroyForcibly()
         speaking?.destroyForcibly()
@@ -105,6 +118,27 @@ class SapiTextToSpeech(private val shell: PowerShellHost) : TextToSpeech {
               [void]${'$'}v.Speak(${'$'}xml, 8)
             }
         """.trimIndent()
+
+        /** El script de System.Speech que genera [text] como WAV crudo de 24 kHz y lo devuelve en base64. */
+        fun synthScript(text: String, prefs: VoicePreferences): String {
+            val b64 = Base64.getEncoder().encodeToString(text.toByteArray(Charsets.UTF_8))
+            val voice = prefs.voiceName.replace("'", "''")
+            return """
+                Add-Type -AssemblyName System.Speech
+                ${'$'}s = New-Object System.Speech.Synthesis.SpeechSynthesizer
+                try {
+                  if ('$voice') { try { ${'$'}s.SelectVoice('$voice') } catch {} }
+                  ${'$'}s.Volume = ${prefs.volume.coerceIn(0, 100)}
+                  ${'$'}s.Rate = ${prefs.rate.coerceIn(-10, 10)}
+                  ${'$'}fmt = New-Object System.Speech.AudioFormat.SpeechAudioFormatInfo(24000, [System.Speech.AudioFormat.AudioBitsPerSample]::Sixteen, [System.Speech.AudioFormat.AudioChannel]::Mono)
+                  ${'$'}ms = New-Object System.IO.MemoryStream
+                  ${'$'}s.SetOutputToAudioStream(${'$'}ms, ${'$'}fmt)
+                  ${'$'}s.Speak([Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('$b64')))
+                  ${'$'}s.SetOutputToNull()
+                  [Convert]::ToBase64String(${'$'}ms.ToArray())
+                } finally { ${'$'}s.Dispose() }
+            """.trimIndent()
+        }
 
         /** Arma el texto con marcas XML de SAPI 5 (SVSFIsXML). */
         fun buildXml(text: String, prefs: VoicePreferences): String {

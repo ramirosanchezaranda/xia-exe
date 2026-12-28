@@ -15,6 +15,18 @@ interface Tool {
     val category: ActionCategory
 
     /**
+     * Categoría para esta llamada en particular: por ejemplo, tocar un botón
+     * común es [category], pero tocar «Enviar» o «Comprar» es SENSITIVE.
+     */
+    fun categoryFor(args: JsonObject): ActionCategory = category
+
+    /**
+     * Si esta llamada cuenta para frenar repeticiones idénticas. Repetir una tecla
+     * o un scroll es normal, así que las tools de mouse y teclado lo desactivan.
+     */
+    fun countsAsRepeat(args: JsonObject): Boolean = true
+
+    /**
      * Si es true y es la única acción del pedido, su resultado se dice tal
      * cual sin volver a consultar al LLM (ahorra un viaje de ida y vuelta).
      */
@@ -29,6 +41,16 @@ interface Tool {
 
     /** Ejecuta la acción. Las excepciones se reportan al LLM como error. */
     suspend fun run(args: JsonObject): ToolResult
+}
+
+/**
+ * Una tool cuya categoría depende del estado de ese momento (ej. qué botón hay
+ * bajo el cursor), que solo se puede leer suspendiendo. La puerta de permisos
+ * usa estas dos en lugar de [Tool.categoryFor] y [Tool.confirmationQuestion].
+ */
+interface DynamicCategory : Tool {
+    suspend fun categoryNow(args: JsonObject): ActionCategory
+    suspend fun confirmationQuestionNow(args: JsonObject): String
 }
 
 /** Resultado de una tool: texto para el LLM (o para decir) y una imagen opcional. */
@@ -52,10 +74,13 @@ fun tool(
     speakDirectly: Boolean = false,
     confirm: (JsonObject) -> String = { "¿Ejecuto $name?" },
     progress: (JsonObject) -> String = { "Trabajando…" },
+    /** Categoría según los argumentos (ej. «cerrar» pregunta aunque minimizar no); null = siempre [category]. */
+    categoryOf: ((JsonObject) -> ActionCategory)? = null,
     run: suspend (JsonObject) -> ToolResult,
 ): Tool = object : Tool {
     override val spec = ToolSpec(name, description, parameters)
     override val category = category
+    override fun categoryFor(args: JsonObject) = categoryOf?.invoke(args) ?: category
     override val speakDirectly = speakDirectly
     override fun confirmationQuestion(args: JsonObject) = confirm(args)
     override fun progressText(args: JsonObject) = progress(args)
