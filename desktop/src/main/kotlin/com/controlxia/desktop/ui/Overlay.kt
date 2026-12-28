@@ -103,7 +103,7 @@ fun OverlayWindow(ui: AssistantUi, controller: AssistantController) {
                 }
             }
         }
-        XiaTheme {
+        XiaTheme(dark = true) {
             Box(Modifier.fillMaxSize().padding(end = 16.dp, bottom = 56.dp), contentAlignment = Alignment.BottomEnd) {
                 val shown = remember { MutableTransitionState(false) }.apply { targetState = true }
                 AnimatedVisibility(visibleState = shown, enter = Motion.popIn + slideInVertically(Motion.enter()) { it / 10 }) {

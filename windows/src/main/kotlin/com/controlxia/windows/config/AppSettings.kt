@@ -168,6 +168,8 @@ data class AppSettings(
     val customInstructions: String = "",
     /** Actuar, solo guiar o probar sin hacer clic. */
     val agentMode: AgentMode = AgentMode.ACT,
+    /** Apariencia de las ventanas: "system" (la de Windows), "light" o "dark". */
+    val appearance: String = "system",
 ) {
     fun policy(category: ActionCategory): PermissionPolicy =
         permissions[category] ?: category.defaultPolicy

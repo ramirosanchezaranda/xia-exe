@@ -114,6 +114,13 @@ fun main(args: Array<String>) {
 
         if (splash) SplashWindow(s.agentName, onDone = { splash = false })
 
+        // Apariencia de las ventanas: la elegida o la de Windows (se relee al abrir Configuración).
+        LaunchedEffect(s.appearance, settingsOpen) {
+            com.controlxia.desktop.ui.Appearance.mode = s.appearance
+            com.controlxia.desktop.ui.Appearance.systemDark =
+                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { com.controlxia.windows.platform.SystemTheme.isDark() }
+        }
+
         if (settingsOpen && !splash) {
             if (!s.onboardingDone) {
                 OnboardingWindow(app, onDone = { settingsOpen = false }, onClose = { settingsOpen = false })

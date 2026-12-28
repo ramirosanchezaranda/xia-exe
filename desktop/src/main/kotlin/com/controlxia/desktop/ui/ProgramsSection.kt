@@ -175,7 +175,7 @@ private fun CatalogRow(
             when {
                 busyLabel != null -> Text(busyLabel, style = MaterialTheme.typography.labelSmall, color = Accent)
                 config == null -> Button(onClick = { onAction("install") }) { Text("Instalar") }
-                else -> Switch(checked = config.enabled, onCheckedChange = { on ->
+                else -> Switch(checked = config.enabled, colors = switchColors(), onCheckedChange = { on ->
                     app.settings.update { s -> s.copy(mcpServers = s.mcpServers.map { if (it.id == config.id) it.copy(enabled = on) else it }) }
                 })
             }
@@ -204,7 +204,7 @@ private fun OtherServerRow(app: AppContext, config: McpServerConfig, status: Mcp
                 Text(config.name, style = MaterialTheme.typography.titleSmall)
                 Hint(config.url.ifBlank { config.command.joinToString(" ") }.take(120))
             }
-            Switch(checked = config.enabled, onCheckedChange = { on ->
+            Switch(checked = config.enabled, colors = switchColors(), onCheckedChange = { on ->
                 app.settings.update { s -> s.copy(mcpServers = s.mcpServers.map { if (it.id == config.id) it.copy(enabled = on) else it }) }
             })
             TextButton(onClick = {

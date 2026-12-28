@@ -44,14 +44,14 @@ import java.awt.FileDialog
 import java.awt.Frame
 import java.io.File
 
-/** Etiqueta técnica en mayúsculas, estilo plano. */
+/** Título de grupo, como «Llevarlo también a Windows» en eterDesk: corto, en negrita suave y apagado. */
 @Composable
 fun SectionLabel(text: String, modifier: Modifier = Modifier) {
     Text(
-        text.uppercase(),
+        text,
         style = MaterialTheme.typography.labelMedium,
         color = Muted,
-        modifier = modifier.padding(top = 20.dp, bottom = 8.dp).appear(),
+        modifier = modifier.padding(top = 22.dp, bottom = 8.dp).appear(),
     )
 }
 
@@ -104,7 +104,7 @@ fun SwitchRow(title: String, subtitle: String?, checked: Boolean, onChange: (Boo
             Text(title, style = MaterialTheme.typography.titleSmall)
             if (subtitle != null) Hint(subtitle)
         }
-        Switch(checked = checked, onCheckedChange = onChange)
+        Switch(checked = checked, onCheckedChange = onChange, colors = switchColors())
     }
 }
 
@@ -126,6 +126,7 @@ fun LabeledSlider(
             onValueChange = { onChange(it.toInt()) },
             valueRange = range.first.toFloat()..range.last.toFloat(),
             steps = (range.last - range.first - 1).coerceAtLeast(0),
+            colors = sliderColors(),
         )
     }
 }
@@ -180,7 +181,7 @@ fun pickFile(title: String, extensions: List<String>): String? {
 @Composable
 fun VSpace(h: Int = 8) = Spacer(Modifier.height(h.dp))
 
-/** Tarjeta redondeada con borde finito (como las de los planes «Annual» y «Monthly»). */
+/** Tarjeta de eterDesk: un bloque apenas más oscuro que el fondo, sin borde. */
 @Composable
 fun Card(modifier: Modifier = Modifier, order: Int = 0, content: @Composable ColumnScope.() -> Unit) {
     Column(
@@ -188,30 +189,48 @@ fun Card(modifier: Modifier = Modifier, order: Int = 0, content: @Composable Col
             .appear(order)
             .animateContentSize(Motion.settle())
             .background(Raised, CardShape)
-            .border(1.dp, Hairline, CardShape)
             .padding(16.dp),
         content = content,
     )
 }
 
-/** Chip en píldora: blanco con texto negro si está elegido, contorno si no (como «Content», «Hopeful»). */
+/** Opción en píldora: la elegida con el fondo azul de selección, como «Controles» en el panel de sonido. */
 @Composable
 fun Chip(text: String, selected: Boolean, onClick: () -> Unit) {
     val shape = RoundedCornerShape(50)
-    val fill by animateColorAsState(if (selected) Ink else Color.Transparent, Motion.settle())
-    val edge by animateColorAsState(if (selected) Ink else MaterialTheme.colorScheme.outline, Motion.settle())
-    val ink by animateColorAsState(if (selected) Paper else Ink, Motion.settle())
+    val fill by animateColorAsState(if (selected) Accent else Raised2, Motion.settle())
+    val ink by animateColorAsState(if (selected) MaterialTheme.colorScheme.onPrimary else Ink, Motion.settle())
     Box(
         Modifier
             .tappable(pressed = 0.93f, onClick = onClick)
             .clip(shape)
             .background(fill, shape)
-            .border(1.dp, edge, shape)
             .padding(horizontal = 14.dp, vertical = 7.dp),
     ) {
-        Text(text, style = MaterialTheme.typography.bodySmall, color = ink)
+        Text(text, style = MaterialTheme.typography.bodySmall.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.Medium), color = ink)
     }
 }
+
+/** Interruptor verde con perilla blanca, el de eterDesk. */
+@Composable
+fun switchColors() = androidx.compose.material3.SwitchDefaults.colors(
+    checkedThumbColor = Color.White,
+    checkedTrackColor = Green,
+    checkedBorderColor = Green,
+    uncheckedThumbColor = Color.White,
+    uncheckedTrackColor = Hairline,
+    uncheckedBorderColor = Hairline,
+)
+
+/** Barra en el color de acento y perilla blanca, como el volumen de eterDesk. */
+@Composable
+fun sliderColors() = androidx.compose.material3.SliderDefaults.colors(
+    thumbColor = Color.White,
+    activeTrackColor = Accent,
+    inactiveTrackColor = Hairline,
+    activeTickColor = Color.Transparent,
+    inactiveTickColor = Color.Transparent,
+)
 
 /** Lista de modelos para elegir con un toque; marca el elegido y los que ven imágenes. */
 @Composable
@@ -228,7 +247,7 @@ fun ModelList(models: List<String>, selected: String, vision: (String) -> Boolea
     ) {
         models.forEachIndexed { i, m ->
             val chosen = m == selected
-            val rowFill by animateColorAsState(if (chosen) Raised2 else Color.Transparent, Motion.settle())
+            val rowFill by animateColorAsState(if (chosen) Selection else Color.Transparent, Motion.settle())
             val dot by animateColorAsState(if (chosen) Accent else Color.Transparent, Motion.settle())
             Row(
                 Modifier.fillMaxWidth().tappable(pressed = 0.985f) { onPick(m) }

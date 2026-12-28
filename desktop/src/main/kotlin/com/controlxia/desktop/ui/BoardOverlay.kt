@@ -80,7 +80,7 @@ fun BoardOverlay(state: BoardState, style: OverlayStyle) {
         focusable = false,
     ) {
         LaunchedEffect(Unit) { makeClickThrough(window) }
-        XiaTheme {
+        XiaTheme(dark = true) {
             Box(Modifier.fillMaxSize()) {
                 CardsLayer(state.items.filterIsInstance<BoardCard>(), colors)
                 state.items.forEach { item ->

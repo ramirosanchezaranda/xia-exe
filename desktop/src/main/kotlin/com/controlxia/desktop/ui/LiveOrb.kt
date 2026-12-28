@@ -61,13 +61,13 @@ import com.controlxia.windows.assistant.AssistantController
 import com.controlxia.windows.live.LiveState
 import com.controlxia.windows.live.LiveUi
 
-private val OrbBackground = Color(0xFF000000)
+private val OrbBackground = Color(0xFF181717)
 private val OrbText = Color(0xFFFFFFFF)
-private val OrbMuted = Color(0xFF8E8E93)
+private val OrbMuted = Color(0xFF9E9EA5)
 
-private val StateGreen = Color(0xFFD9F84A)
+private val StateGreen = Lime
 private val StateViolet = Color(0xFFB79CFF)
-private val StateBlue = Color(0xFF7FD4FF)
+private val StateBlue = Steel
 private val StateOrange = Color(0xFFFFB86B)
 private val StateGrey = Color(0xFF9E9E9E)
 private val StateYellow = Color(0xFFFFD54F)
@@ -158,7 +158,7 @@ fun LiveOrb(ui: LiveUi, controller: AssistantController) {
                 }
             }
         }
-        XiaTheme {
+        XiaTheme(dark = true) {
             Box(Modifier.fillMaxSize().padding(top = ORB_MARGIN_TOP), contentAlignment = Alignment.TopCenter) {
                 // Entra como la isla de iOS: crece desde un poco más chica, con un resorte suave.
                 val shown = remember { MutableTransitionState(false) }.apply { targetState = true }

@@ -45,7 +45,7 @@ fun NumbersOverlay(numbers: List<ScreenElement>) {
         focusable = false,
     ) {
         LaunchedEffect(Unit) { makeClickThrough(window) }
-        XiaTheme {
+        XiaTheme(dark = true) {
             Box(Modifier.fillMaxSize()) {
                 numbers.forEach { e -> Badge(e, bounds, scale) }
             }

@@ -37,7 +37,7 @@ import androidx.compose.ui.window.WindowPosition
 import androidx.compose.ui.window.rememberWindowState
 import androidx.compose.ui.Alignment
 
-private enum class Section(val title: String) {
+internal enum class Section(val title: String) {
     ASSISTANT(Texts.SECTION_ASSISTANT),
     LLM(Texts.SECTION_LLM),
     VOICE(Texts.SECTION_VOICE),
@@ -56,24 +56,30 @@ fun SettingsWindow(app: AppContext, onClose: () -> Unit) {
     val state = rememberWindowState(size = DpSize(900.dp, 680.dp), position = WindowPosition.Aligned(Alignment.Center))
     var section by remember { mutableStateOf(Section.ASSISTANT) }
     Window(onCloseRequest = onClose, state = state, title = Texts.SETTINGS_TITLE) {
-        XiaTheme {
+        XiaTheme { SettingsContent(app, section) { section = it } }
+    }
+}
+
+/** El contenido de Configuración, separado de la ventana para poder dibujarlo en pruebas. */
+@Composable
+internal fun SettingsContent(app: AppContext, section: Section, onSection: (Section) -> Unit) {
             Surface(Modifier.fillMaxSize(), color = Paper) {
                 Row(Modifier.fillMaxSize()) {
+                    // Panel lateral de eterDesk: un tono más oscuro, el nombre arriba y la sección elegida en azul claro.
                     Column(
-                        Modifier.width(230.dp).fillMaxHeight()
-                            .background(Paper)
-                            .padding(horizontal = 12.dp, vertical = 24.dp),
+                        Modifier.width(212.dp).fillMaxHeight()
+                            .background(SidePanel)
+                            .padding(horizontal = 10.dp, vertical = 14.dp),
                     ) {
                         Text(
                             Texts.APP,
-                            style = MaterialTheme.typography.titleLarge.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.Light, letterSpacing = 4.sp), maxLines = 1, softWrap = false,
+                            style = MaterialTheme.typography.titleLarge, maxLines = 1, softWrap = false,
                             color = Ink,
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
                         )
-                        Spacer(Modifier.height(12.dp))
-                        SectionList(section) { section = it }
+                        Spacer(Modifier.height(16.dp))
+                        SectionList(section, onSection)
                     }
-                    Box(Modifier.width(1.dp).fillMaxHeight().background(Hairline))
                     // Cada sección tiene su propio scroll: al volver a una, arranca arriba y entra con su animación.
                     Column(Modifier.weight(1f).fillMaxHeight()) {
                     AnimatedContent(
@@ -84,7 +90,7 @@ fun SettingsWindow(app: AppContext, onClose: () -> Unit) {
                         Column(
                             Modifier.fillMaxSize()
                                 .verticalScroll(rememberScrollState())
-                                .padding(horizontal = 32.dp, vertical = 24.dp),
+                                .padding(start = 26.dp, end = 26.dp, top = 12.dp, bottom = 24.dp),
                         ) {
                             Text(shown.title, style = MaterialTheme.typography.headlineMedium)
                             when (shown) {
@@ -107,12 +113,10 @@ fun SettingsWindow(app: AppContext, onClose: () -> Unit) {
                     }
                 }
             }
-        }
-    }
 }
 
-private val ITEM_HEIGHT = 42.dp
-private val ITEM_GAP = 4.dp
+private val ITEM_HEIGHT = 32.dp
+private val ITEM_GAP = 2.dp
 
 /** La lista de secciones: una sola pastilla que se desliza hasta la elegida, como el selector de iOS. */
 @Composable
@@ -122,20 +126,20 @@ private fun SectionList(selected: Section, onSelect: (Section) -> Unit) {
     Box(Modifier.fillMaxWidth()) {
         Box(
             Modifier.offset(y = offset).fillMaxWidth().height(ITEM_HEIGHT)
-                .background(Raised2, RoundedCornerShape(12.dp)),
+                .background(Selection, RoundedCornerShape(8.dp)),
         )
         Column(verticalArrangement = Arrangement.spacedBy(ITEM_GAP)) {
             Section.values().forEachIndexed { i, s ->
                 val chosen = s == selected
-                val color by animateColorAsState(if (chosen) Ink else Muted, Motion.settle())
+                val color = Ink
                 Box(
                     Modifier.fillMaxWidth().height(ITEM_HEIGHT)
                         .appear(i, distance = 8)
                         .tappable(pressed = 0.97f) { onSelect(s) }
-                        .padding(horizontal = 14.dp),
+                        .padding(horizontal = 10.dp),
                     contentAlignment = Alignment.CenterStart,
                 ) {
-                    Text(s.title, style = MaterialTheme.typography.titleSmall, color = color)
+                    Text(s.title, style = MaterialTheme.typography.bodyMedium, color = color)
                 }
             }
         }

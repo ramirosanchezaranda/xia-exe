@@ -74,6 +74,14 @@ fun AssistantSection(app: AppContext) {
 
     WakeWordEditor(app)
 
+    SectionLabel("Apariencia")
+    Row(horizontalArrangement = RowSpacing) {
+        listOf("system" to "Como Windows", "light" to "Claro", "dark" to "Oscuro").forEach { (id, label) ->
+            Chip(label, selected = s.appearance == id) { app.settings.update { it.copy(appearance = id) } }
+        }
+    }
+    Hint("El notch, el orbe y la pizarra quedan siempre oscuros para leerse sobre cualquier ventana.")
+
     SectionLabel("Estado")
     Text(ui.wakeStatus.ifBlank { "—" }, style = MaterialTheme.typography.bodyMedium)
 

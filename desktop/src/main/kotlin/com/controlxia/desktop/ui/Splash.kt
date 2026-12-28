@@ -58,7 +58,7 @@ fun SplashWindow(agentName: String, onDone: () -> Unit) {
         alwaysOnTop = true,
         focusable = false,
     ) {
-        XiaTheme { SplashContent(agentName, onDone) }
+        XiaTheme(dark = true) { SplashContent(agentName, onDone) }
     }
 }
 
@@ -121,16 +121,17 @@ fun SplashContent(agentName: String, onDone: () -> Unit, autoPlay: Boolean = tru
         contentAlignment = Alignment.Center,
     ) {
         // Brillo de fondo y anillo que se abre desde el orbe.
+        val glow = Accent
         Canvas(Modifier.fillMaxSize()) {
             val center = Offset(size.width / 2, size.height * 0.40f)
             drawCircle(
-                Brush.radialGradient(listOf(Accent.copy(alpha = 0.16f * orb.value), Accent.copy(alpha = 0f)), center, size.minDimension * 0.55f),
+                Brush.radialGradient(listOf(glow.copy(alpha = 0.16f * orb.value), glow.copy(alpha = 0f)), center, size.minDimension * 0.55f),
                 size.minDimension * 0.55f, center,
             )
             val r = ring.value
             if (r > 0f && r < 1f) {
                 drawCircle(
-                    Accent.copy(alpha = (1f - r) * 0.55f),
+                    glow.copy(alpha = (1f - r) * 0.55f),
                     radius = 30.dp.toPx() + r * size.minDimension * 0.42f,
                     center = center,
                     style = Stroke(width = (2.5f * (1f - r) + 0.5f).dp.toPx()),
